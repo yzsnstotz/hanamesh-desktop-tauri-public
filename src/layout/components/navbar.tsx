@@ -41,7 +41,7 @@ import { toast } from '@/utils/toast'
  * - 文件：新建窗口（Tauri 再开一个 webview）/ 新聊天、打开文件夹（经协议调用 dsh 官方
  *   「新建会话」「添加工作区」，接收方是 dsh-tauri 的 `client/register/navigation.ts`）/
  *   关闭（隐藏到托盘）/ 退出（完整退出）。两条依赖 iframe 的项在回调缺席时禁用。
- * - 帮助：运行日志 / 检查更新 / 关于 Desktop / 文档（系统浏览器打开官方文档站）。
+ * - 帮助：运行日志 / 检查更新 / 关于 HanaMesh / 文档（系统浏览器打开官方文档站）。
  * - 空白拖拽区：Tauri 原生 `data-tauri-drag-region`（顶层文档直接生效），
  *   Windows/Linux 上双击切换最大化，macOS 上交由系统标题栏偏好。
  * - macOS：使用原生交通灯，红键后台化、黄键最小化、绿键进入原生全屏；
@@ -67,7 +67,7 @@ import { toast } from '@/utils/toast'
 const TAURI_PLUGIN_ID = 'dsh-tauri'
 
 /** 官方文档站点（帮助 → 文档）。 */
-const DOCS_URL = 'https://dshtauri.mintlify.site'
+const DOCS_URL = 'https://hanamesh.com'
 
 /** 「文件」菜单的动作 id（宿主侧统一分发，避免菜单项内散落逻辑）。 */
 type FileAction = 'new-window' | 'new-chat' | 'open-folder' | 'close' | 'quit'
@@ -279,7 +279,8 @@ export function Navbar({ sidebarCollapsed = false, onToggleSidebar, onNewChat, o
     }
     catch (err) {
       console.warn('[Navbar] check update failed:', err)
-      toast(t('update.check_failed'), { variant: 'danger' })
+      const disabled = String(err).includes('UPDATE_DISABLED')
+      toast(t(disabled ? 'update.not_configured' : 'update.check_failed'), { variant: disabled ? 'default' : 'danger' })
     }
   }
 

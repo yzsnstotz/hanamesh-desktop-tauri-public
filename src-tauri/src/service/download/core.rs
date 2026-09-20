@@ -603,7 +603,7 @@ mod tests {
         );
         assert!(validate_download_url("https://registry.npmmirror.com/pnpm/-/pnpm.tgz").is_ok());
         assert!(validate_download_url(
-            "https://ghfast.top/https://github.com/dsh-tauri-desk/deepseek-harness-pkg/releases/latest/download/deepseek-harness-pkg-windows.zip"
+            "https://ghfast.top/https://github.com/yzsnstotz/hanamesh-dsh-runtime/releases/download/runtime-0.1.5-alpha.1/deepseek-harness-pkg-windows.zip"
         )
         .is_ok());
     }

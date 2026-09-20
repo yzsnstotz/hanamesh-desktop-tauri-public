@@ -7,7 +7,6 @@ use std::sync::OnceLock;
 
 use crate::config;
 use crate::service::cli;
-use crate::service::core;
 use crate::service::download::{self, Installable};
 use crate::service::workflow;
 use tauri::AppHandle;
@@ -17,25 +16,6 @@ use tauri::AppHandle;
 /// 改用独立的进程内互斥锁覆盖完整安装生命周期，避免两路并发 install 的
 /// TOCTOU 与安装失败后状态卡死导致后续请求被静默跳过。
 static INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-
-/// 返回当前实际选中的核心版本，不能直接读取固定预打包目录。
-fn active_dsh_version(app_handle: &AppHandle) -> Option<String> {
-    core::active_version(app_handle).or_else(|| config::get_dsh_version(app_handle))
-}
-
-/// 已安装版本高于推荐版本时保留现有核心，避免依赖自愈流程触发降级。
-fn preserve_newer_installed_dsh(
-    installed_version: Option<&str>,
-    recommended_version: Option<&str>,
-) -> bool {
-    match (
-        installed_version.and_then(|version| semver::Version::parse(version).ok()),
-        recommended_version.and_then(|version| semver::Version::parse(version).ok()),
-    ) {
-        (Some(installed), Some(recommended)) => installed > recommended,
-        _ => false,
-    }
-}
 
 fn install_lock() -> &'static tokio::sync::Mutex<()> {
     INSTALL_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
@@ -65,10 +45,8 @@ fn sync_cli_link(app_handle: &AppHandle) {
 
 /// 一键安装依赖（Node.js 运行时 + 打包的 Harness 发行版）
 ///
-/// 返回是否真正执行了安装/更新：`true` 表示本次调用落盘了运行时（前端
-/// 需重启服务以加载新版本），`false` 表示未发生任何安装（已是最新、记录
-/// 自愈，或 GitHub 限流无法校验完整性而保持本地安装——此时前端不应重启、
-/// 也不应丢弃“有新版本”提示，而应提示稍后重试）。
+/// 返回是否真正执行了安装：`true` 表示本次调用落盘了固定 DSH 运行时（前端
+/// 需重启服务以加载），`false` 表示运行时已就绪或只补装了其它依赖。
 ///
 /// 启动逻辑由前端显式调用 `launch_harness` 完成，避免重复拉起进程。
 #[tauri::command]
@@ -81,8 +59,7 @@ pub async fn install_dependencies(app_handle: AppHandle) -> Result<bool, String>
         return Ok(false);
     };
 
-    // 以实际安装状态为准：本地安装与 GitHub 最新 release 的 commit hash
-    // 不一致时，说明上游 pkg 有更新/修复，需要自动重新下载。
+    // 以实际安装状态为准。运行时版本属于当前桌面发布，不在启动时联网比较。
     let node_ok = download::Nodejs.check_installed(&app_handle);
     let dsh_files_ok = download::Dsh.check_installed(&app_handle);
     // pnpm 是 dsh plugin 子命令的运行时依赖（v0.3.0 起随环境安装）；老版本
@@ -130,97 +107,22 @@ pub async fn install_dependencies(app_handle: AppHandle) -> Result<bool, String>
         return Ok(false);
     }
 
-    // 安装目标遵循应用资源中的推荐版本，而不是 GitHub 的 latest。
-    // latest 可能是 alpha/beta 等超出推荐范围的预览版；并且 `/releases/latest`
-    // 不保证与推荐版本的摘要属于同一 release。按推荐 SemVer 反查固定 tag，后续
-    // 资产 URL 与 digest 都从该 tag 获取。
-    let recommended_version = config::recommended_dsh_version(&app_handle);
-    let installed_version = dsh_files_ok
-        .then(|| active_dsh_version(&app_handle))
-        .flatten();
-    let preserve_installed =
-        preserve_newer_installed_dsh(installed_version.as_deref(), recommended_version.as_deref());
-    let dsh_latest = if preserve_installed {
-        log::info!(
-            "Keeping installed dsh version above recommendation: {}",
-            installed_version.as_deref().unwrap_or_default()
-        );
+    let locked_runtime = if dsh_files_ok {
         None
     } else {
-        Some(match recommended_version {
-            Some(version) => download::fetch_dsh_pkg_version(&version).await,
-            None => download::fetch_latest_dsh_pkg_info().await,
+        let pinned = config::pinned_dsh_runtime(&app_handle).ok_or_else(|| {
+            "HANAMESH_RUNTIME_LOCK_INVALID: missing or invalid pinned DSH metadata".to_string()
+        })?;
+        Some(download::LatestDshPkg {
+            tag: pinned.tag,
+            commit: pinned.commit,
+            asset_url: pinned.download_url,
+            digest: Some(pinned.sha256),
         })
     };
 
-    // 已安装文件在盘时，用 resolve_update 甄别「记录滞后」与「真更新」：
-    // 记录滞后（HealUpToDate）只修正 store 记录、绝不整包重下。否则会把一个
-    // 可用的 node_modules 整目录删除重解压，Windows 上原生模块 DLL 锁/重解压
-    // 很容易留下破损安装，导致启动报找不到 @deepseek-ai/dsh-client-ui-settings
-    // 或 HARNESS_NOT_FOUND。仅在真更新（UpdateAvailable）时才允许重新下载。
-    let dsh_need_install = match dsh_latest.as_ref() {
-        None => false,
-        Some(Ok(latest)) if dsh_files_ok => {
-            let record_commit = config::get_dsh_pkg_commit(&app_handle);
-            let record_tag = config::get_dsh_pkg_tag(&app_handle);
-            // 老记录没有 tag，反查 pkg 仓库 tags 列表确认记录对应的发布版本；
-            // 反查失败时由 resolve_update 回退到“以实际文件为准”的保守分支
-            let legacy_tags = if record_tag.is_none() {
-                download::fetch_dsh_pkg_tags().await.unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            match download::resolve_update(
-                record_commit.as_deref(),
-                record_tag.as_deref(),
-                installed_version.as_deref(),
-                latest,
-                &legacy_tags,
-            ) {
-                // 安装文件已是最新 release，只是记录滞后：修正记录后下次
-                // 启动直接走 commit 快速比对，不再误判、也绝不整包重下
-                download::UpdateCheck::UpToDate | download::UpdateCheck::HealUpToDate => {
-                    if record_commit.as_deref() != Some(latest.commit.as_str()) {
-                        log::info!(
-                            "Installed Harness files already at latest release, healing stale record: {} ({})",
-                            latest.tag,
-                            latest.commit
-                        );
-                        config::set_dsh_pkg_commit(&app_handle, latest.commit.clone());
-                        config::set_dsh_pkg_tag(&app_handle, latest.tag.clone());
-                    }
-                    false
-                }
-                download::UpdateCheck::UpdateAvailable => {
-                    // 有新版但 GitHub API 限流拿不到可信源码摘要时，不自动整包重下
-                    // （无法校验完整性，Windows 上重解压还易损坏 node_modules）。
-                    // 保持本地安装，更新提示由启动后的 check_dsh_update 给出，稍后可重试。
-                    if latest.digest.is_none() {
-                        log::warn!(
-                            "New dsh release {} found but trusted digest unavailable (API rate-limited), keeping local install",
-                            latest.tag
-                        );
-                        false
-                    } else {
-                        true
-                    }
-                }
-            }
-        }
-        // 核心文件缺失（首次安装或目录被清空）→ 需要安装
-        Some(Ok(_)) => true,
-        Some(Err(e)) => {
-            // 网络不可用或 GitHub API 限流时保留本地安装，不阻塞启动
-            log::warn!(
-                "Failed to check latest dsh release info, keeping local install: {}",
-                e
-            );
-            !dsh_files_ok
-        }
-    };
-
-    if node_ok && !dsh_need_install && pnpm_ok && git_ok {
-        log::info!("Dependencies already installed and up to date, skipping installation");
+    if node_ok && dsh_files_ok && pnpm_ok && git_ok {
+        log::info!("Pinned dependencies already installed, skipping installation");
         let mut setting = config::get_store_dat_setting(&app_handle);
         if !setting.installed {
             setting.installed = true;
@@ -230,21 +132,19 @@ pub async fn install_dependencies(app_handle: AppHandle) -> Result<bool, String>
         return Ok(false);
     }
 
-    log::info!("Dependencies missing or outdated, starting installation process");
+    log::info!("Pinned dependencies missing, starting installation process");
     workflow::status::set_status(workflow::status::Status::Installing);
     workflow::status::emit_status(&app_handle);
-    // 返回 dsh 是否真正落盘更新：仅重装 Node/pnpm 或全部任务被跳过（例如
-    // 版本相同仅记录滞后）时为 false，前端据此决定是否重启页面/保留更新提示
-    // 高于推荐版本的核心没有 release 元数据，因此仅补装 Node/pnpm 时不会被
-    // workflow 当作过期并下载较旧核心。
-    let install_target = dsh_latest.and_then(Result::ok);
-    let updated = match workflow::install(&app_handle, install_target).await {
+    let updated = match workflow::install(&app_handle, locked_runtime).await {
         Ok(updated) => updated,
         Err(e) => {
             // 安装失败把状态复位，避免后续 install_dependencies 命中
             // “正在安装”被静默跳过（否则必须重启应用才能重试）
             log::error!("Installation failed, resetting status: {e}");
             reset_install_status(&app_handle);
+            if !node_ok || !dsh_files_ok {
+                return Err(format!("RUNTIME_NOT_DOWNLOADED: 固定运行时未下载；{e}"));
+            }
             return Err(e);
         }
     };
@@ -256,65 +156,15 @@ pub async fn install_dependencies(app_handle: AppHandle) -> Result<bool, String>
     Ok(updated)
 }
 
-/// 静默检查是否有新版 Harness 可用（只查不装，供进入页面后后台调用）
-///
-/// 以“实际安装文件”为准核对，而不是只看本地记录：记录可能因安装时 API
-/// 失败或外围途径更新而滞后于文件，此时修正记录并免打扰；同版本热修
-/// （版本相同但 commit 不同）仍正常提示。
+/// 固定运行时不在应用内独立更新；新锁文件只能随新的桌面版本交付。
 #[tauri::command]
 pub async fn check_dsh_update(
     app_handle: AppHandle,
 ) -> Result<Option<download::LatestDshPkg>, String> {
-    // 本地没有安装时无需提示更新
-    let dsh_files_ok = download::Dsh.check_installed(&app_handle);
-    if !dsh_files_ok {
-        return Ok(None);
-    }
-
-    // 当前运行的是预览版时不提示稳定/RC 更新：预览版可能高于当前 release，
-    // 但不能把用户主动选择的 alpha/beta 版本降级成较旧的 rc。
-    if config::get_store_dat_setting(&app_handle)
-        .active_core
-        .as_deref()
-        == Some("app")
-        && config::get_dsh_pkg_tag(&app_handle)
-            .as_deref()
-            .is_some_and(download::is_preview_tag)
-    {
-        log::info!("Suppressing dsh update because a preview core is active");
-        return Ok(None);
-    }
-
-    let latest = download::fetch_latest_dsh_pkg_info().await?;
-
-    // 关键修复1：最新 release 的版本号已经在已装核心列表里（含 active 和非 active
-    // 槽位），就不提示更新。避免「老版本激活 + 新版已下载但未切换」场景下白点一次
-    // 「立即更新」做整包重下——版本号（用户视角的版本）已经在那了，没必要再拉一遍。
-    if let Some(version) = download::parse_version_from_tag(&latest.tag) {
-        if core::has_installed_version(&app_handle, &version).await {
-            log::info!(
-                "Suppressing dsh update toast because latest version is already installed: {}",
-                version
-            );
-            return Ok(None);
-        }
-    }
-
-    // 关键修复2：最新 release 高于推荐版本时（通常是 alpha/beta/preview 序号
-    // 大于稳定 RC）不自动推。stable 用户不该被打扰去装 alpha 测试版；用户想追
-    // preview 自行去核心面板下载。这条规则先于「installed 比 latest 低」检查，
-    // 否则装了 0.1.1-rc.1 的用户会被弹 0.1.3-alpha.1 更新。
-    if let Some(version) = download::parse_version_from_tag(&latest.tag) {
-        if config::is_dsh_version_above_recommended(&app_handle, &version) {
-            log::info!(
-                "Suppressing dsh update toast because latest is above recommended (preview/alpha): {}",
-                version
-            );
-            return Ok(None);
-        }
-    }
-
-    Ok(Some(latest))
+    let _ = app_handle;
+    // The runtime is immutable for this app release. A new lock ships only with
+    // a new signed HanaMesh Desktop build.
+    Ok(None)
 }
 
 /// 启动 Harness 服务
@@ -415,7 +265,7 @@ pub fn runtime_ready(app_handle: AppHandle) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{install_lock, preserve_newer_installed_dsh};
+    use super::install_lock;
 
     #[test]
     fn install_lock_is_exclusive_while_held() {
@@ -428,21 +278,5 @@ mod tests {
         // 释放后可重新获取
         drop(guard);
         assert!(lock.try_lock().is_ok());
-    }
-
-    #[test]
-    fn newer_installed_dsh_is_preserved_from_recommended_downgrade() {
-        assert!(preserve_newer_installed_dsh(
-            Some("0.1.1-rc.3"),
-            Some("0.1.1-rc.2")
-        ));
-        assert!(!preserve_newer_installed_dsh(
-            Some("0.1.1-rc.2"),
-            Some("0.1.1-rc.2")
-        ));
-        assert!(!preserve_newer_installed_dsh(
-            Some("0.1.1-rc.1"),
-            Some("0.1.1-rc.2")
-        ));
     }
 }

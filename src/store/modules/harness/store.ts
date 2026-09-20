@@ -91,7 +91,7 @@ export const harness = defineStore({
     inotifyLimitHint: '',
     /** 识别到补丁层 YAML 语法错误时的针对性提示（含文件与行列号，Loadable children 展示） */
     patchLayerHint: '',
-    serviceUrl: 'http://127.0.0.1:3080',
+    serviceUrl: 'http://127.0.0.1:34580',
     /** 带时间戳的 iframe 地址（boot 时生成一次，避免缓存） */
     iframeSrc: '',
     iframeLoaded: false,

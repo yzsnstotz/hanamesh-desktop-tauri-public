@@ -101,23 +101,6 @@ pub fn setup(app_handle: tauri::AppHandle) {
     // workflow::sweep_orphan_harness），避免新实例一路漂移端口
     crate::service::workflow::sweep_orphan_harness(&app_handle);
 
-    // 旧版 AppData data/dsh → 官方 $DSH_HOME（~/.dsh）数据迁移。
-    // 必须在 sweep 之后（先杀掉占用文件句柄的残留 dsh 进程）、scheduler/
-    // auto_start 之前（迁移完成前不启动 dsh）。失败仅告警不阻断：旧数据
-    // 原地保留，下次启动重试。
-    if let Err(e) = crate::service::migrate::migrate(&app_handle) {
-        log::warn!("dsh home migration deferred (old data kept): {e}");
-    }
-
-    // 启动自愈：清理指向旧位置的 pnpm `.modules.yaml`。老版本完成迁移后该文件
-    // 仍记录旧 $DSH_HOME（AppData）下的绝对路径，导致任何 pnpm 操作抛
-    // `ERR_PNPM_UNEXPECTED_VIRTUAL_STORE`（插件安装/更新失败，issue #103）。
-    // 幂等、best-effort：仅在检测到失效路径时删除，下次 pnpm 操作自动重建。
-    let dsh_home = crate::config::get_dsh_data_path(&app_handle);
-    if let Err(e) = crate::service::migrate::heal_stale_pnpm_metadata(&dsh_home) {
-        log::warn!("pnpm modules metadata self-heal skipped: {e}");
-    }
-
     // 档案迁移 + 首装引导：官方核心 0.1.5 起 `desktop` 档案名被保留给 Electron
     // 应用（`--profile desktop` 直接报错），先把老用户的 `profiles/desktop` 改名到
     // `tauri` 并改指 `active_profile`，再在桌面端首次安装时新建独立档案并切换
@@ -215,7 +198,7 @@ pub fn tray<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
         .icon_as_template(true)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip("Deepseek Harness Desktop")
+        .tooltip("HanaMesh")
         .on_menu_event(move |app, event| handle_menu_event(app, &event))
         .on_tray_icon_event(move |tray, event| handle_tray_icon_event(tray, &event))
         .build(app)?;
@@ -225,7 +208,7 @@ pub fn tray<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
         .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip("Deepseek Harness Desktop")
+        .tooltip("HanaMesh")
         .on_menu_event(move |app, event| handle_menu_event(app, &event))
         .on_tray_icon_event(move |tray, event| handle_tray_icon_event(tray, &event))
         .build(app)?;
@@ -481,7 +464,7 @@ pub fn build_main_window(app: &tauri::AppHandle<Wry>) -> tauri::Result<tauri::We
 
     let webview_builder =
         WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
-            .title("Deepseek Harness Desktop")
+            .title("HanaMesh")
             .inner_size(1280.0, 840.0)
             .min_inner_size(860.0, 620.0)
             .resizable(true);
@@ -621,7 +604,7 @@ pub fn build_extra_window(app: &tauri::AppHandle<Wry>) -> tauri::Result<tauri::W
 
     let webview_builder =
         WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
-            .title("Deepseek Harness Desktop")
+            .title("HanaMesh")
             .inner_size(1280.0, 840.0)
             .min_inner_size(860.0, 620.0)
             .resizable(true);
@@ -910,7 +893,6 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::bridge::set_active_core,
         crate::bridge::download_core,
         crate::bridge::remove_core,
-        crate::bridge::update_local_core,
         crate::bridge::proxy_health_check,
         crate::bridge::get_runtime_info,
         crate::bridge::runtime_ready,

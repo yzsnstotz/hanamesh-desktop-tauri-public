@@ -1,3 +1,7 @@
+# HanaMesh Desktop
+
+> **Fork 状态：** 本仓基于 [`dsh-tauri-desk/deepseek-harness-desktop`](https://github.com/dsh-tauri-desk/deepseek-harness-desktop) `v0.15.5`。当前只用于 HanaMesh 非商业阶段；受原仓 `LICENSE.details` 约束，**商业化前换基座或取得书面许可**。本仓不是 DeepSeek 或 DeepSeek Harness 官方发行版。
+
 <p align="center">
   <a href="https://github.com/dsh-tauri-desk/deepseek-harness-desktop">
     <img src="public/favicon.svg" width="96" alt="DeepSeek Harness Desktop" />

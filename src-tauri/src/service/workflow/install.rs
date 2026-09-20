@@ -15,7 +15,7 @@ use super::process::{has_owned_process, stop, terminate_stale_harness_processes}
 /// Node/pnpm/Git 或全部任务被跳过时返回 false，供调用方决定是否重启页面。
 pub async fn install(
     app_handle: &tauri::AppHandle,
-    mut dsh_latest: Option<download::LatestDshPkg>,
+    dsh_release: Option<download::LatestDshPkg>,
 ) -> Result<bool, String> {
     log::info!("Starting installation process");
     // dsh 任务实际下载解压时置 true
@@ -55,40 +55,12 @@ pub async fn install(
         Box::new(download::Dsh),
         Box::new(download::Pnpm),
     ];
-    // 必须在下载前解析 release 元数据：下载地址和摘要必须属于同一固定 tag。
-    // 若先下载 latest、再因 API 限流从 Atom/HTML 解析 tag，latest 在两次请求间
-    // 发生切换就会把另一份资产拿来匹配摘要，最终触发 INTEGRITY_CHECK_FAILED。
+    // DSH 下载地址与摘要只接受当前应用内置锁文件给出的同一条固定记录。
     let dsh_missing = !download::Dsh.check_installed(app_handle);
-    if dsh_latest.is_none() && dsh_missing {
-        for attempt in 0..3 {
-            let metadata = match config::recommended_dsh_version(app_handle) {
-                Some(version) => download::fetch_dsh_pkg_version(&version).await,
-                None => download::fetch_latest_dsh_pkg_info().await,
-            };
-            match metadata {
-                Ok(info) => {
-                    dsh_latest = Some(info);
-                    break;
-                }
-                Err(e) if attempt < 2 => {
-                    log::warn!(
-                        "Retrying dsh release metadata fetch ({}/3), will retry: {}",
-                        attempt + 1,
-                        e
-                    );
-                    tokio::time::sleep(std::time::Duration::from_millis(
-                        500 * (attempt as u64 + 1),
-                    ))
-                    .await;
-                }
-                Err(e) => {
-                    return Err(format!(
-                        "DSH_INTEGRITY_UNAVAILABLE: 无法获取 Harness 发行版的完整性校验信息（{}），请检查网络后重试",
-                        e
-                    ));
-                }
-            }
-        }
+    if dsh_missing && dsh_release.is_none() {
+        return Err(
+            "HANAMESH_RUNTIME_LOCK_INVALID: pinned DSH download metadata is required".to_string(),
+        );
     }
     // Windows Sandbox 等空白环境没有 Git；仅 Windows 加入第 4 项，若系统 Git
     // 可真实执行则 Installable 会跳过，不重复下载也不修改系统 PATH。
@@ -101,33 +73,7 @@ pub async fn install(
     for (index, task) in tasks.iter().enumerate() {
         let kind = task.kind();
         log::debug!("Processing task {}/{}", index + 1, tasks.len());
-        // 已安装但版本/commit 与最新 release 不一致时强制重新下载。
-        // 版本优先（与 resolve_update 的判定完全一致）：dsh 的 rc 发布会复用
-        // 同一 git commit（record_commit 不变），只比 commit 会把 rc.8 之于
-        // rc.7 误判为"已最新"而跳过下载——日志表现为"All installation tasks
-        // completed"但实际什么都没下载，重启后仍是旧版，且前端丢掉更新提示。
-        let outdated = kind == download::InstallKind::Dsh
-            && dsh_latest.as_ref().is_some_and(|info| {
-                let installed_version = config::get_dsh_version(app_handle);
-                let latest_version = download::parse_version_from_tag(&info.tag);
-                // 版本号可解析且不同 → 必须更新；版本不可解析时退回同一发布判定
-                let version_differs =
-                    match (installed_version.as_deref(), latest_version.as_deref()) {
-                        (Some(a), Some(b)) => a != b,
-                        _ => false,
-                    };
-                // 「同一发布」判定与 resolve_update 完全一致：记录 tag 与最新 tag
-                // 相同、或记录 commit 与 release 的任一合法标识（完整 SHA / build-id）
-                // 一致。限流期安装会把 build-id 写进记录，API 恢复后解析出的完整
-                // SHA 与之不等但仍是同一 release，不能据此误判为过期而重下。
-                version_differs
-                    || !download::record_matches_latest_release(
-                        config::get_dsh_pkg_commit(app_handle).as_deref(),
-                        config::get_dsh_pkg_tag(app_handle).as_deref(),
-                        info,
-                    )
-            });
-        if task.check_installed(app_handle) && !outdated {
+        if task.check_installed(app_handle) {
             log::debug!(
                 "Task {} already installed and up to date, skipping",
                 index + 1
@@ -147,20 +93,15 @@ pub async fn install(
                 task.title()
             ),
         );
-        // 下载 URL 对 dsh 也是完全确定可算的（DSH_CORE_URL + 平台文件名），
-        // 无需依赖 GitHub API 元数据；api.github.com 限流/被代理拦截时
-        // （mac 首次启动常见）仍能拿到真实下载地址，避免整次安装被瞬时失败卡死。
-        // dsh 核心默认先走 GitHub 官方直连，失败自动切换 ghfast.top 镜像兜底
-        // （下载层会在界面上告知用户）；其余任务保持单一官方源。
+        // DSH 只使用锁文件中的固定资产 URL；其余任务使用各自固定源。
         let (urls, name) = if kind == download::InstallKind::Dsh {
-            // 摘要与资产必须来自同一个 release。若前面已取得 release 元数据，
-            // 必须使用其中的固定 asset URL；继续请求 `releases/latest` 会在 latest
-            // 发布切换或 CDN 缓存不一致时下载另一份文件，最终表现为摘要 mismatch。
-            let primary = dsh_latest
+            let primary = dsh_release
                 .as_ref()
                 .map(|info| info.asset_url.clone())
                 .filter(|url| !url.is_empty())
-                .unwrap_or(config::get_dsh_download_url()?);
+                .ok_or_else(|| {
+                    "HANAMESH_RUNTIME_LOCK_INVALID: pinned DSH URL is required".to_string()
+                })?;
             let name = primary.rsplit('/').next().unwrap_or("").to_string();
             let urls = vec![primary.clone(), config::mirror_download_url(&primary)];
             (urls, name)
@@ -182,7 +123,7 @@ pub async fn install(
             }
             download::InstallKind::Dsh => {
                 // 元数据已在安装任务开始前获取，确保下载地址与摘要来自同一 release。
-                dsh_latest
+                dsh_release
                     .as_ref()
                     .and_then(|info| info.digest.clone())
                     .ok_or_else(|| {
@@ -217,7 +158,7 @@ pub async fn install(
         // 记录本次安装对应的 release tag 与 commit，供下次启动比对
         if kind == download::InstallKind::Dsh {
             dsh_updated = true;
-            if let Some(info) = &dsh_latest {
+            if let Some(info) = &dsh_release {
                 config::set_dsh_pkg_commit(app_handle, info.commit.clone());
                 config::set_dsh_pkg_tag(app_handle, info.tag.clone());
             }

@@ -7,18 +7,64 @@ use serde::Deserialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-const FILE_NAME: &str = "version-recommend.json";
+const FILE_NAME: &str = "hanamesh-runtime.lock.json";
 
 #[derive(Debug, Default, Deserialize)]
-struct VersionRecommend {
-    dsh: Option<String>,
+struct RuntimeLock {
+    dsh: Option<RuntimeDsh>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RuntimeDsh {
+    version: Option<String>,
+    tag: Option<String>,
+    commit: Option<String>,
+    artifact: Option<String>,
+    sha256: Option<String>,
+    #[serde(rename = "downloadUrl")]
+    download_url: Option<String>,
+}
+
+/// DSH runtime metadata pinned into this HanaMesh Desktop release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedDshRuntime {
+    pub version: String,
+    pub tag: String,
+    pub commit: String,
+    pub artifact: String,
+    pub sha256: String,
+    pub download_url: String,
 }
 
 /// 解析推荐版本清单内容。
+#[cfg(test)]
 fn parse_recommended_version(content: &str) -> Option<String> {
-    let config: VersionRecommend = serde_json::from_str(content).ok()?;
-    let version = config.dsh?.trim().to_string();
+    let config: RuntimeLock = serde_json::from_str(content).ok()?;
+    let version = config.dsh?.version?.trim().to_string();
     (!version.is_empty() && semver::Version::parse(&version).is_ok()).then_some(version)
+}
+
+fn parse_pinned_dsh(content: &str) -> Option<PinnedDshRuntime> {
+    let config: RuntimeLock = serde_json::from_str(content).ok()?;
+    let dsh = config.dsh?;
+    let pinned = PinnedDshRuntime {
+        version: dsh.version?.trim().to_string(),
+        tag: dsh.tag?.trim().to_string(),
+        commit: dsh.commit?.trim().to_string(),
+        artifact: dsh.artifact?.trim().to_string(),
+        sha256: dsh.sha256?.trim().to_string(),
+        download_url: dsh.download_url?.trim().to_string(),
+    };
+    let valid = semver::Version::parse(&pinned.version).is_ok()
+        && !pinned.tag.is_empty()
+        && pinned.commit.len() == 40
+        && pinned.commit.bytes().all(|b| b.is_ascii_hexdigit())
+        && !pinned.artifact.is_empty()
+        && pinned.sha256.len() == 64
+        && pinned.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        && (pinned.download_url.starts_with("https://")
+            || pinned.download_url.starts_with("file://"));
+    valid.then_some(pinned)
 }
 
 fn is_version_above(version: &str, recommended: &str) -> bool {
@@ -58,9 +104,14 @@ fn manifest_path(app_handle: &AppHandle) -> Option<PathBuf> {
 
 /// 返回配置中的推荐 DSH 版本。
 pub fn recommended_dsh_version(app_handle: &AppHandle) -> Option<String> {
+    pinned_dsh_runtime(app_handle).map(|runtime| runtime.version)
+}
+
+/// Return the complete immutable DSH runtime record for this app release.
+pub fn pinned_dsh_runtime(app_handle: &AppHandle) -> Option<PinnedDshRuntime> {
     let path = manifest_path(app_handle)?;
     let content = std::fs::read_to_string(&path).ok()?;
-    parse_recommended_version(&content)
+    parse_pinned_dsh(&content)
 }
 
 /// 判断版本是否高于推荐版本；任一版本无法解析时返回 false。
@@ -73,12 +124,14 @@ pub fn is_above_recommended(app_handle: &AppHandle, version: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_version_above, manifest_candidates, parse_recommended_version};
+    use super::{
+        is_version_above, manifest_candidates, parse_pinned_dsh, parse_recommended_version,
+    };
     use std::path::PathBuf;
 
     #[test]
     fn development_manifest_candidates_prioritize_source_resources() {
-        let source = PathBuf::from(r"checkout\src-tauri\resources\version-recommend.json");
+        let source = PathBuf::from(r"checkout\src-tauri\resources\hanamesh-runtime.lock.json");
         let bundled = PathBuf::from(r"target\debug\resources");
         let candidates = manifest_candidates(source.clone(), Some(bundled));
 
@@ -92,16 +145,37 @@ mod tests {
     #[test]
     fn parses_valid_recommendation_and_trims_whitespace() {
         assert_eq!(
-            parse_recommended_version(r#"{ "dsh": " 0.1.1-rc.2 " }"#),
+            parse_recommended_version(r#"{ "dsh": { "version": " 0.1.1-rc.2 " } }"#),
             Some("0.1.1-rc.2".to_string())
         );
     }
 
     #[test]
     fn rejects_missing_or_invalid_recommendation() {
-        assert_eq!(parse_recommended_version(r#"{ "dsh": "latest" }"#), None);
+        assert_eq!(
+            parse_recommended_version(r#"{ "dsh": { "version": "latest" } }"#),
+            None
+        );
         assert_eq!(parse_recommended_version(r#"{}"#), None);
         assert_eq!(parse_recommended_version("not json"), None);
+    }
+
+    #[test]
+    fn parses_complete_pinned_runtime_and_rejects_incomplete_records() {
+        let content = r#"{
+          "dsh": {
+            "version": "0.1.5-alpha.1",
+            "tag": "hanamesh-runtime-v0.1.0-rc.3",
+            "commit": "5dda764ed3aa172535a7967b06ff95d9cbfe536a",
+            "artifact": "runtime.tgz",
+            "sha256": "454a7f99b2ec3f2bd423f9f74ee48247343c9620930a734af9befcc7e2b2ce97",
+            "downloadUrl": "https://example.invalid/runtime.tgz"
+          }
+        }"#;
+        let runtime = parse_pinned_dsh(content).expect("valid lock");
+        assert_eq!(runtime.version, "0.1.5-alpha.1");
+        assert_eq!(runtime.tag, "hanamesh-runtime-v0.1.0-rc.3");
+        assert!(parse_pinned_dsh(r#"{"dsh":{"version":"0.1.5-alpha.1"}}"#).is_none());
     }
 
     #[test]

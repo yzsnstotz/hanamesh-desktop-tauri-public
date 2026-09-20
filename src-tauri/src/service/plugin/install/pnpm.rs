@@ -681,7 +681,7 @@ fn strip_store_version(store_dir: &str) -> String {
 /// 时，pnpm 11 解析出的 store 与记录必然不同，任何安装/升级都以
 /// `ERR_PNPM_UNEXPECTED_STORE` 失败 —— 档案本身健康，用户看到的却只是「插件安装
 /// 失败」。该文件是纯元数据，删掉后 pnpm 跳过校验、按当前 pnpm 的 store 布局重新
-/// 链接（与 `service::migrate` 处理 `ERR_PNPM_UNEXPECTED_VIRTUAL_STORE` 的做法一致）。
+/// 链接（与 pnpm 自身处理 `ERR_PNPM_UNEXPECTED_VIRTUAL_STORE` 的做法一致）。
 pub(crate) fn reset_incompatible_modules_metadata(app_handle: &AppHandle) -> bool {
     let modules_yaml = profile_dir(app_handle)
         .join("node_modules")

@@ -42,20 +42,9 @@ impl Installable for Nodejs {
         config::get_node_install_path(app)
     }
     fn check_installed(&self, app: &AppHandle) -> bool {
-        // 原生模块 ABI 探测已判定本地 node 无法加载核心的原生模块（issue #441）：
-        // 此时不能再以"本机有版本兼容的 node"为由跳过捆绑运行时，否则服务进程仍会
-        // 用那个 ABI 不匹配的运行时启动。
-        if config::prefer_bundled_node_runtime() {
-            return config::bundled_node_binary(app).is_some() && config::is_runtime_compatible(app);
-        }
-        if let Some(local_node) = config::get_local_node_path() {
-            log::info!(
-                "Detected compatible local Node.js ({}), skipping bundled runtime",
-                local_node.display()
-            );
-            return true;
-        }
-        config::get_node_binary_path(app).exists() && config::is_runtime_compatible(app)
+        // HanaMesh 的 Node 属于发布物的一部分。系统 PATH 中即便存在兼容版本也不能
+        // 跳过安装，否则同一桌面版本会因宿主环境不同而运行在不同 ABI 上。
+        config::bundled_node_binary(app).is_some() && config::is_runtime_compatible(app)
     }
 }
 

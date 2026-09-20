@@ -593,7 +593,6 @@ pub fn clone_with_root(profiles_root: &Path, source_id: &str, name: Option<&str>
 
     let dst_dir = profiles_root.join(&new_id);
     copy_dir_tree(&src_dir, &dst_dir)?;
-    crate::service::migrate::purge_carried_pnpm_metadata(&dst_dir);
     rewrite_manifest_name(&dst_dir, &new_id)?;
 
     Ok(Profile {

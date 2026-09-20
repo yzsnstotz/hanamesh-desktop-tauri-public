@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use crate::config;
-use crate::service::core::{active_source, local_core_package_dir, CoreSource};
 
 /// 对某个 dsh 包文件的一次性幂等补丁判定结果。
 #[derive(Debug, PartialEq, Eq)]
@@ -16,16 +15,9 @@ pub enum PatchOutcome {
     Patched(String),
 }
 
-/// 活动核心安装目录：本地核心用其包目录（全局安装路径），预打包用桌面端目录。
-///
-/// 与 [`crate::service::core::active_dsh_binary`] 的取舍一致——本地核心解析在调用
-/// 瞬间失效时回退预打包目录，绝不让补丁打到永不加载的预打包文件上。
+/// HanaMesh always patches its owned bundled core installation directory.
 fn active_core_install_dir(app_handle: &tauri::AppHandle) -> PathBuf {
-    match active_source(app_handle) {
-        CoreSource::Local => local_core_package_dir(app_handle)
-            .unwrap_or_else(|| config::get_dsh_install_path(app_handle)),
-        CoreSource::App => config::get_dsh_install_path(app_handle),
-    }
+    config::get_dsh_install_path(app_handle)
 }
 
 /// 对活动核心安装目录下的某个 dsh 包文件应用一次性幂等补丁。

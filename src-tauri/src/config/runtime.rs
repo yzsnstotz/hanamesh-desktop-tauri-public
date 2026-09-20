@@ -2,7 +2,6 @@ use serde::Serialize;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::constants::*;
@@ -95,20 +94,8 @@ pub fn mirror_download_url(asset_url: &str) -> String {
     format!("{DSH_MIRROR_PREFIX}{asset_url}")
 }
 
-/// 指定 tag 的 DeepSeek Harness 发行版下载地址。
-///
-/// 把 latest 下载地址中的 `releases/latest/download/` 替换为
-/// `releases/download/<tag>/`，镜像/直连与平台文件名逻辑与最新版完全一致
-/// （GitHub 的 tag 下载路径是固定的 release 资产地址，可被确定性推导）。
-pub fn get_dsh_download_url_for_tag(tag: &str) -> Result<String, String> {
-    let base = dsh_core_base_url().replace(
-        "releases/latest/download/",
-        &format!("releases/download/{tag}/"),
-    );
-    Ok(format!("{}{}", base, dsh_pkg_asset_filename()?))
-}
-
 /// 在 PATH 及常见安装目录中查找 node 可执行文件（不校验版本）
+#[cfg(test)]
 fn find_local_node_binary() -> Option<PathBuf> {
     let bin_name = if cfg!(windows) { "node.exe" } else { "node" };
 
@@ -140,7 +127,7 @@ fn find_local_node_binary() -> Option<PathBuf> {
     None
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
@@ -148,7 +135,7 @@ fn is_executable(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), test))]
 fn is_executable(_path: &Path) -> bool {
     true
 }
@@ -192,30 +179,11 @@ fn get_node_version_of(node: &Path) -> Option<String> {
 }
 
 /// 检测本地是否存在版本兼容的 Node.js 环境，返回其二进制路径
+#[cfg(test)]
 pub fn get_local_node_path() -> Option<PathBuf> {
     let node = find_local_node_binary()?;
     let version = get_node_version_of(&node)?;
     is_supported_node_version(&version).then_some(node)
-}
-
-/// 原生模块 ABI 探测结论：本地 Node 无法加载活动核心的原生模块时，本进程内
-/// 强制改用捆绑运行时。
-///
-/// 由 `service::core::runtime::prepare_active_runtime` 在拉起 dsh 之前探测并设置：
-/// 原生模块的 ABI 在构建期确定（预打包核心由 pkg 构建期的 Node 决定），而本地 Node
-/// 只按 semver 挑选，可能与其不匹配（issue #441：Node 25 的 ABI 141 加载 ABI 137 的
-/// `fs_ext.node`）。置位后所有 node 解析（服务进程、`DSH_NODE` 注入、运行环境展示）
-/// 统一走捆绑运行时，避免各处各选一个运行时。
-static PREFER_BUNDLED_NODE_RUNTIME: AtomicBool = AtomicBool::new(false);
-
-/// 是否因原生模块 ABI 不匹配而强制使用捆绑运行时
-pub fn prefer_bundled_node_runtime() -> bool {
-    PREFER_BUNDLED_NODE_RUNTIME.load(Ordering::Relaxed)
-}
-
-/// 设置捆绑运行时偏好（仅由启动前的原生模块探测调用）
-pub fn set_prefer_bundled_node_runtime(prefer: bool) {
-    PREFER_BUNDLED_NODE_RUNTIME.store(prefer, Ordering::Relaxed);
 }
 
 /// 已安装的捆绑运行时 node 二进制（未安装时返回 None）
@@ -236,10 +204,10 @@ pub fn bundled_node_binary(app_handle: &tauri::AppHandle) -> Option<PathBuf> {
     }
 }
 
-/// Node.js 二进制路径
+/// Node.js 二进制路径。
 ///
-/// 优先级：ABI 探测要求捆绑运行时（原生模块不匹配时的兜底）> 本地版本兼容的
-/// Node.js 环境 > 已安装的捆绑运行时
+/// HanaMesh always executes the bundled Node runtime. PATH 探测只保留给诊断界面，
+/// 不参与运行时选择，避免桌面壳继承用户终端里的另一套 Node。
 pub fn get_node_binary_path(app_handle: &tauri::AppHandle) -> PathBuf {
     let runtime_dir = get_node_install_path(app_handle);
     let (rel_path, bin_name) = if cfg!(windows) {
@@ -248,24 +216,6 @@ pub fn get_node_binary_path(app_handle: &tauri::AppHandle) -> PathBuf {
         ("bin", "node")
     };
     let bundled = bundled_node_binary(app_handle);
-
-    if prefer_bundled_node_runtime() {
-        if let Some(bundled) = bundled.clone() {
-            log::debug!(
-                "Using bundled Node.js runtime (native ABI override): {}",
-                bundled.display()
-            );
-            return bundled;
-        }
-        log::warn!(
-            "Bundled Node.js runtime is required by the native module ABI check but is not installed"
-        );
-    }
-
-    if let Some(local_node) = get_local_node_path() {
-        log::debug!("Using local Node.js: {}", local_node.display());
-        return local_node;
-    }
 
     bundled.unwrap_or_else(|| runtime_dir.join(rel_path).join(bin_name))
 }
@@ -504,15 +454,6 @@ pub fn get_bundled_node_version() -> String {
 
 /// 当前实际使用的 Node.js 版本号（本地 Node 优先，其次捆绑运行时）
 pub fn get_active_node_version() -> String {
-    // ABI 探测要求捆绑运行时时不能再展示本地 node 版本：界面显示必须与实际
-    // 拉起的服务进程一致（否则用户看到的版本与日志里的运行时对不上）。
-    if !prefer_bundled_node_runtime() {
-        if let Some(local_node) = get_local_node_path() {
-            if let Some(version) = get_node_version_of(&local_node) {
-                return version;
-            }
-        }
-    }
     get_bundled_node_version()
 }
 
@@ -681,7 +622,7 @@ mod tests {
 
     #[test]
     fn mirror_url_prepends_ghfast_prefix() {
-        let asset = "https://github.com/dsh-tauri-desk/deepseek-harness-pkg/releases/download/v1.0.0/deepseek-harness-pkg-windows.zip";
+        let asset = "https://github.com/yzsnstotz/hanamesh-dsh-runtime/releases/download/v1.0.0/deepseek-harness-pkg-windows.zip";
         assert_eq!(
             mirror_download_url(asset),
             format!("{DSH_MIRROR_PREFIX}{asset}")

@@ -1059,7 +1059,7 @@ mod tests {
     fn legacy_fallback_target_detection_is_path_component_aware() {
         let base = Path::new("home")
             .join("test")
-            .join(".dsh")
+            .join(".hanamesh")
             .join("profiles")
             .join("web");
         assert!(is_legacy_profile_fallback_target(

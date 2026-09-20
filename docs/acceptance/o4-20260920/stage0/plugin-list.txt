@@ -1,0 +1,20 @@
+Legend: production dependency, optional only, dev only
+
+dsh-profile-tauri /private/tmp/hm-o4-stage0.57sMge/home/hanamesh-home/profiles/tauri (PRIVATE)
+│
+│   dependencies:
+├── dsh-tauri@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri
+├── dsh-tauri-model-config@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-model-config
+├── dsh-tauri-panel-extension@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-panel-extension
+├── dsh-tauri-panel-scheduler@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-panel-scheduler
+├── dsh-tauri-pet@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-pet
+├── dsh-tauri-rightclick@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-rightclick
+├── dsh-tauri-session@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-session
+├── dsh-tauri-turnrewind@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-turnrewind
+├── dsh-tauri-ui@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-ui
+├── dsh-tauri-worktree@link:../../../../../../../Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri-worktree
+└─┬ hanamesh-core@0.2.0-rc.15
+  ├── @hanamesh/dsh-app-host@0.1.0-rc.16
+  └── hanamesh-usage@0.2.0-rc.5
+
+13 packages

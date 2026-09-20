@@ -1,4 +1,4 @@
-//! Harness Core 多版本与本地核心切换。
+//! HanaMesh bundled Harness core management.
 //!
 //! 管理本地 CLI 核心与预打包的各个发布版本，支持切换活动核心、下载历史版本
 //! 到槽位、卸载已下载的历史版本，以及通过用户包管理器 CLI 更新本地核心。
@@ -37,11 +37,4 @@ pub async fn download_core(
 #[tauri::command]
 pub async fn remove_core(app_handle: AppHandle, id: String) -> Result<(), String> {
     core::remove_version(&app_handle, &id).await
-}
-
-/// 通过用户包管理器 CLI 更新本地核心（npm `install -g @latest` /
-/// pnpm `add -g @latest`），返回更新后的版本号。
-#[tauri::command]
-pub async fn update_local_core(app_handle: AppHandle) -> Result<String, String> {
-    core::update_local_core(app_handle).await
 }

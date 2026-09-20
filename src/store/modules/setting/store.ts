@@ -10,7 +10,7 @@ import { normalizeZoomFactor } from './utils'
 export const setting = defineStore({
   state: () => ({
     installed: false,
-    port: 3080,
+    port: 34580,
     auto_start: true,
     cli_link_enabled: true,
     zoom_factor: 1,

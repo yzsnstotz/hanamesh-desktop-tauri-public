@@ -317,11 +317,6 @@ pub fn get_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {
     read_store_dat_setting(app_handle)
 }
 
-/// 已安装 Harness 发行版对应的 GitHub release commit hash
-pub fn get_dsh_pkg_commit(app_handle: &AppHandle) -> Option<String> {
-    get_store_dat_setting(app_handle).dsh_pkg_commit
-}
-
 /// 记录已安装 Harness 发行版的 GitHub release commit hash
 pub fn set_dsh_pkg_commit(app_handle: &AppHandle, commit: String) {
     let mut setting = get_store_dat_setting(app_handle);

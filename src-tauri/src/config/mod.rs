@@ -17,6 +17,7 @@ pub use setting::*;
 pub use theme::*;
 pub use utils::*;
 pub use version_recommend::{
-    is_above_recommended as is_dsh_version_above_recommended, recommended_dsh_version,
+    is_above_recommended as is_dsh_version_above_recommended, pinned_dsh_runtime,
+    recommended_dsh_version,
 };
 pub use window_state::*;

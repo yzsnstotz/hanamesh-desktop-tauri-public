@@ -55,6 +55,7 @@
   "update.later": "稍后",
   "update.up_to_date": "已是最新版本",
   "update.check_failed": "检查更新失败，请检查网络后重试",
+  "update.not_configured": "更新签名密钥尚未配置，自动更新已禁用",
   "update.verify_failed": "暂时无法更新：GitHub 限流，未能校验新版完整性，请稍后重试",
   "update.desktop_title": "发现新版本",
   "update.new_version_label": "新版本",

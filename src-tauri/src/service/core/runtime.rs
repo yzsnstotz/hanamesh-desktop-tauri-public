@@ -154,6 +154,7 @@ impl NativeProbe {
         }
     }
 
+    #[cfg(test)]
     fn has_abi_mismatch(&self) -> bool {
         self.failures().iter().any(|failure| failure.abi)
     }
@@ -253,25 +254,7 @@ impl NativeProbe {
         probe = next;
     }
 
-    // 2) ABI 不匹配（issue #441）：本地 node 与核心原生模块的构建 ABI 不同。核心由
-    //    pkg 在固定 Node 大版本下构建，捆绑运行时与之对齐，因此先验证捆绑运行时；
-    //    探测通过则本进程内固定使用它（config::set_prefer_bundled_node_runtime）。
-    if probe.has_abi_mismatch() && !is_bundled_runtime_node(&node, app_handle) {
-        if let Some(bundled) = crate::config::bundled_node_binary(app_handle) {
-            if probe_native_modules(&bundled, &core_root).await.is_ready() {
-                log::warn!(
-                    "CORE_NATIVE_ABI_MISMATCH: {:?} cannot load under {}; switching to the bundled Node.js runtime {}",
-                    probe.abi_packages(),
-                    node.display(),
-                    bundled.display()
-                );
-                crate::config::set_prefer_bundled_node_runtime(true);
-                return Ok(());
-            }
-        }
-    }
-
-    // 3) ABI 不匹配且捆绑运行时也救不了（核心由更高 ABI 的 Node 构建）：用所选运行时
+    // 2) ABI 不匹配（核心由不同 ABI 的 Node 构建）：用锁定的捆绑运行时
     //    自带的 npm 重建这些包，装了 C++ 工具链的环境可以自愈。
     let abi_packages = probe.abi_packages();
     if !abi_packages.is_empty() {
@@ -784,16 +767,6 @@ fn parse_native_probe_failures(stdout: &str) -> Option<Vec<NativeProbeFailure>> 
         .find(|line| line.starts_with(NATIVE_PROBE_MARKER))?;
     let json = line.trim_start_matches(NATIVE_PROBE_MARKER).trim();
     serde_json::from_str::<Vec<NativeProbeFailure>>(json).ok()
-}
-
-/// 当前 node 是否就是捆绑运行时（用于避免重复尝试同一个运行时）
-fn is_bundled_runtime_node(node: &Path, app_handle: &AppHandle) -> bool {
-    crate::config::bundled_node_binary(app_handle).is_some_and(|bundled| {
-        bundled == node
-            || bundled
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&node.to_string_lossy())
-    })
 }
 
 /// 生成原生模块加载失败的诊断信息：ABI 不匹配单独给出可读结论，其余按原样列出。

@@ -10,8 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
-use super::local::{find_user_dsh_bin, local_core};
-use super::source::{active_source, core_supports_bundled_plugins, CoreSource, HarnessCore};
+use super::source::{active_source, CoreSource, HarnessCore};
 
 /// `dependencies` 目录（激活 `dsh` 与历史 `dsh-<tag>` 槽位的共同父级）。
 fn dependencies_dir(app_handle: &AppHandle) -> PathBuf {
@@ -59,46 +58,11 @@ fn read_manifest_dsh_version(dir: &Path) -> Option<String> {
         .map(|s| s.trim_start_matches(['^', '~', '=', '>', '<']).to_string())
 }
 
-/// 核心列表：本地核心 + deepseek-harness-pkg 各发布版本（按版本去重）。
-///
-/// 版本行数据源为 GitHub releases（`fetch_dsh_pkg_releases`，最新在前，含
-/// Pre-release label）：预览版（label 或 tag 命名，见 `download::is_preview_tag`）
-/// 照常列出供手动下载安装，仅带「预览版」标记、不参与更新提示。pkg 仓库会对
-/// 同一版本打多个 tag（含测试打包），这里按版本去重——同一版本只保留**最后一个**
-/// tag，预览标记以保留的 tag 为准。releases 拉取失败（离线/限流）时回退 git
-/// tags（无 label，预览标记按 tag 命名兜底），再失败降级为磁盘扫描，只列出
-/// 本地、激活与已下载的历史版本。
+/// 核心列表：只呈现当前 HanaMesh Desktop 发布锁定的运行时及磁盘中的旧槽位。
+/// 列表不联网获取上游版本，也不把任意上游 tag 暴露为可安装目标。
 pub async fn list(app_handle: &AppHandle) -> Vec<HarnessCore> {
     let source = active_source(app_handle);
-    let local = local_core(app_handle);
-    let local_bin = local
-        .as_ref()
-        .map(|c| c.bin.to_string_lossy().into_owned())
-        .or_else(|| find_user_dsh_bin(app_handle).map(|b| b.to_string_lossy().into_owned()));
-
-    let mut rows: Vec<HarnessCore> = vec![HarnessCore {
-        id: "local".to_string(),
-        source: CoreSource::Local,
-        version: local
-            .as_ref()
-            .map(|c| c.version.clone())
-            .unwrap_or_default(),
-        tag: String::new(),
-        path: local_bin.clone().unwrap_or_default(),
-        dir: local
-            .as_ref()
-            .map(|c| c.package_dir.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        present: local.is_some(),
-        active: source == CoreSource::Local,
-        preview: false,
-        above_recommended: local
-            .as_ref()
-            .is_some_and(|c| config::is_dsh_version_above_recommended(app_handle, &c.version)),
-        orphaned: false,
-        recommended_version: config::recommended_dsh_version(app_handle),
-        error: None,
-    }];
+    let mut rows: Vec<HarnessCore> = Vec::new();
 
     // 激活的预打包信息：tag（可空，旧安装无记录）+ 安装目录状态
     let active_tag = config::get_dsh_pkg_tag(app_handle);
@@ -121,58 +85,19 @@ pub async fn list(app_handle: &AppHandle) -> Vec<HarnessCore> {
             .flatten()
     });
 
-    // 版本行：GitHub releases（最新在前，含 Pre-release label）→ 按版本去重，
-    // 同版本只保留最后一个 tag。releases 拉取失败（离线/限流）时回退 git tags，
-    // 预览标记按 tag 命名兜底（见 `download::is_preview_tag`）。
-    let (release_metas, remote_catalog_available) = match download::fetch_dsh_pkg_releases().await {
-        Ok(metas) => (metas, true),
-        Err(e) => {
-            log::warn!(
-                "Failed to fetch dsh pkg releases ({}), falling back to git tags",
-                e
-            );
-            match download::fetch_dsh_pkg_tags().await {
-                Ok(tags) => (
-                    tags.into_iter()
-                        .map(|(tag, _)| download::DshPkgReleaseMeta {
-                            tag,
-                            prerelease: false,
-                        })
-                        .collect(),
-                    true,
-                ),
-                Err(e) => {
-                    log::warn!("Failed to fetch dsh pkg tags: {}", e);
-                    (Vec::new(), false)
-                }
-            }
-        }
-    };
-    let mut version_tags: Vec<(String, String, bool)> = Vec::new(); // (version, tag, preview)，保持首次出现顺序
-    for meta in &release_metas {
-        let Some(version) = download::parse_version_from_tag(&meta.tag) else {
-            continue;
-        };
-        // 预览标记：GitHub Pre-release label 优先，tag 命名兜底（漏标 label 的
-        // 预览版也按命名识别）
-        let preview = meta.prerelease || download::is_preview_tag(&meta.tag);
-        if let Some(entry) = version_tags.iter_mut().find(|(v, _, _)| v == &version) {
-            // 同版本重复（测试打包）：保留最后一个 tag，预览标记以保留的 tag 为准
-            entry.1 = meta.tag.clone();
-            entry.2 = preview;
-        } else {
-            version_tags.push((version, meta.tag.clone(), preview));
-        }
-    }
-
-    // 按 SemVer 从新到旧排列；预发布版本也按主版本和预发布标识参与排序。
-    // 例如 0.1.2-alpha.1 应排在 0.1.1-rc.2 之前。
-    version_tags.sort_by(|(a, _, _), (b, _, _)| {
-        match (semver::Version::parse(a), semver::Version::parse(b)) {
-            (Ok(a), Ok(b)) => b.cmp(&a),
-            _ => b.cmp(a),
-        }
-    });
+    let pinned = config::pinned_dsh_runtime(app_handle);
+    let remote_catalog_available = pinned.is_some();
+    let version_tags: Vec<(String, String, bool)> = pinned
+        .as_ref()
+        .map(|runtime| {
+            vec![(
+                runtime.version.clone(),
+                runtime.tag.clone(),
+                semver::Version::parse(&runtime.version)
+                    .is_ok_and(|version| !version.pre.is_empty()),
+            )]
+        })
+        .unwrap_or_default();
 
     // 激活行就地标记：按版本匹配激活核心（不置顶，作为普通版本行标 active）
     let mut active_rendered = false;
@@ -305,27 +230,6 @@ pub async fn list(app_handle: &AppHandle) -> Vec<HarnessCore> {
     rows
 }
 
-/// 已装核心列表中是否包含给定 semver 版本（含 active 和非 active 槽位）。
-///
-/// `check_dsh_update` 用它跳过「最新版本的核心已下载但未激活」场景的 toast：
-/// 只要最新 release 的 semver 已存在于某个已装槽位就不提示，避免用户白点
-/// 一次「立即更新」做无意义的整包重下。版本号按字符串相等比较（dsh 的版本
-/// 字符串已是 semver，build-id 不参与版本号识别——同 semver 的不同 build-id
-/// 在用户视角下都算「同版本」）。
-pub async fn has_installed_version(app_handle: &AppHandle, version: &str) -> bool {
-    // 双路径：「激活版本」快速匹配 + 「磁盘扫描」确认非激活槽位也包含此版本。
-    // 仅靠 `list().present` 不够：若 version_tags 里有某版本、磁盘上没有对应
-    // 槽位，`present` 会是 false，但实际激活的核心可能就是那个版本（`installed_version`
-    // 读自激活槽位的 `package.json`，与 version_tags 不同步时尤为常见）。
-    if config::get_dsh_version(app_handle).as_deref() == Some(version) {
-        return true;
-    }
-    list(app_handle)
-        .await
-        .into_iter()
-        .any(|c| c.present && c.version == version)
-}
-
 /// 停止并清扫旧核心进程，确保核心来源变更时不会继续使用旧入口。
 async fn stop_harness_for_core_switch(app_handle: &AppHandle) -> Result<(), String> {
     if workflow::has_owned_process() {
@@ -350,22 +254,9 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
         None
     };
     if id == "local" {
-        let Some(core) = local_core(app_handle) else {
-            return Err("CORE_LOCAL_NOT_FOUND: no local core detected".to_string());
-        };
-        // 低于内置插件基线的本地核心无法加载随包插件（issue #596）：显式切换同样
-        // 拒绝并给出可操作提示，而不是让用户切过去再撞一次启动失败。
-        if !core_supports_bundled_plugins(app_handle, &core.version) {
-            return Err(format!(
-                "CORE_LOCAL_UNSUPPORTED: local dsh {} is below the bundled-plugin baseline {}; update it (`npm install -g @deepseek-ai/dsh@latest`) or keep a bundled version",
-                core.version,
-                config::recommended_dsh_version(app_handle).unwrap_or_default(),
-            ));
-        }
-        stop_harness_for_core_switch(app_handle).await?;
-        let mut setting = config::get_store_dat_setting(app_handle);
-        setting.active_core = Some(CoreSource::Local.as_str().to_string());
-        config::set_store_dat_setting(app_handle, setting);
+        return Err(
+            "CORE_LOCAL_DISABLED: HanaMesh only runs its pinned bundled DSH runtime".to_string(),
+        );
     } else if id == "app" {
         if !config::get_dsh_binary_path(app_handle).exists() {
             return Err("CORE_APP_NOT_FOUND: bundled core is not installed".to_string());
@@ -477,14 +368,10 @@ async fn switch_app_version(app_handle: &AppHandle, tag: &str) -> Result<(), Str
         ));
     }
 
-    // 3. 记录切换：tag + commit（commit 从 tags 列表反查，失败保留原值）
-    let commit = match download::fetch_dsh_pkg_tags().await {
-        Ok(tags) => tags.into_iter().find(|(t, _)| t == tag).map(|(_, c)| c),
-        Err(e) => {
-            log::warn!("failed to resolve commit for tag {tag}: {e}");
-            None
-        }
-    };
+    // 3. 记录切换：只有当前发布锁定的 tag 才有可信 commit 元数据。
+    let commit = config::pinned_dsh_runtime(app_handle)
+        .filter(|runtime| runtime.tag == tag)
+        .map(|runtime| runtime.commit);
     let mut setting = config::get_store_dat_setting(app_handle);
     setting.active_core = Some(CoreSource::App.as_str().to_string());
     setting.dsh_pkg_tag = Some(tag.to_string());
@@ -495,8 +382,8 @@ async fn switch_app_version(app_handle: &AppHandle, tag: &str) -> Result<(), Str
     Ok(())
 }
 
-/// 下载指定 tag 的预打包核心到历史槽位 `dependencies/<tag>`（不激活，切换由
-/// `set_active` 完成）。幂等：已下载时直接返回该版本行。
+/// 下载当前发布锁定的预打包核心到历史槽位 `dependencies/<tag>`（不激活，切换由
+/// `set_active` 完成）。任意其它 tag 都会被拒绝。
 pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<HarnessCore, String> {
     // 路径安全：tag 直接进入 `dependencies/<tag>` 槽位路径，需挡 `..`/分隔符
     fs_guard::validate_id(tag)?;
@@ -505,14 +392,12 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
         return Ok(row_for_tag(app_handle, tag, &dest));
     }
 
-    // 1. 拉该 tag 的资产地址 + 可信摘要（digest 缺失时安全中止，沿用
-    //    DSH_INTEGRITY_UNAVAILABLE 设计：不下载无法验证完整性的内容）
-    let info = download::fetch_dsh_pkg_asset(tag)
-        .await
-        .map_err(|e| format!("CORE_METADATA_FAILED: {e}"))?;
-    let digest = info.digest.ok_or_else(|| {
-        format!("CORE_INTEGRITY_UNAVAILABLE: trusted SHA-256 unavailable for {tag}, cannot download safely")
-    })?;
+    let pinned = config::pinned_dsh_runtime(app_handle)
+        .ok_or_else(|| "HANAMESH_RUNTIME_LOCK_INVALID: missing pinned DSH metadata".to_string())?;
+    if tag != pinned.tag {
+        return Err(format!("CORE_VERSION_NOT_PINNED: {tag}"));
+    }
+    let digest = pinned.sha256;
 
     // 2. 下载 + 校验 + 原子解压到历史槽位（两阶段进度：下载 0-50，解压 50-100）
     //    下载默认走 GitHub 官方直连，失败自动切换 ghfast.top 镜像兜底。
@@ -522,20 +407,15 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
     let mut tracker = download::ProgressTracker::new(&window, 2);
     tracker.start_phase("download", &format!("正在下载核心版本 {tag}"));
     let urls = vec![
-        info.asset_url.clone(),
-        config::mirror_download_url(&info.asset_url),
+        pinned.download_url.clone(),
+        config::mirror_download_url(&pinned.download_url),
     ];
     let buffer = download::download_file_from_sources(&tracker, urls)
         .await
         .map_err(|e| format!("CORE_DOWNLOAD_FAILED: {e}"))?;
     download::verify_sha256(&buffer, &digest).map_err(|e| format!("CORE_INTEGRITY_FAILED: {e}"))?;
     tracker.end_phase();
-    let name = info
-        .asset_url
-        .rsplit('/')
-        .next()
-        .unwrap_or(&info.asset_url)
-        .to_string();
+    let name = pinned.artifact;
     tracker.start_phase("extract", &format!("正在解压核心版本 {tag}"));
     download::ensure_extract(&tracker, name, buffer, dest.clone())
         .await
@@ -594,19 +474,24 @@ fn active_app_version(
 fn row_for_tag(app_handle: &AppHandle, tag: &str, dir: &Path) -> HarnessCore {
     let active = config::get_dsh_pkg_tag(app_handle).as_deref() == Some(tag)
         && active_source(app_handle) == CoreSource::App;
+    let pinned = config::pinned_dsh_runtime(app_handle).filter(|runtime| runtime.tag == tag);
+    let version = pinned
+        .as_ref()
+        .map(|runtime| runtime.version.clone())
+        .or_else(|| download::parse_version_from_tag(tag))
+        .unwrap_or_default();
     let dir_str = dir.to_string_lossy().into_owned();
     HarnessCore {
         id: format!("app-{tag}"),
         source: CoreSource::App,
-        version: download::parse_version_from_tag(tag).unwrap_or_default(),
+        version: version.clone(),
         tag: tag.to_string(),
         path: dir_str.clone(),
         dir: dir_str,
         present: true,
         active,
-        preview: download::is_preview_tag(tag),
-        above_recommended: download::parse_version_from_tag(tag)
-            .is_some_and(|version| config::is_dsh_version_above_recommended(app_handle, &version)),
+        preview: semver::Version::parse(&version).is_ok_and(|version| !version.pre.is_empty()),
+        above_recommended: config::is_dsh_version_above_recommended(app_handle, &version),
         orphaned: false,
         recommended_version: config::recommended_dsh_version(app_handle),
         error: None,

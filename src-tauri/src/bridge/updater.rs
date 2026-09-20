@@ -11,6 +11,9 @@ use tauri::AppHandle;
 pub async fn check_desktop_update(
     app_handle: AppHandle,
 ) -> Result<Option<update::DesktopUpdateInfo>, String> {
+    if !update::updates_enabled() {
+        return Err("UPDATE_DISABLED: signing-key-not-configured".to_string());
+    }
     update::check(&app_handle).await
 }
 
@@ -19,6 +22,9 @@ pub async fn check_desktop_update(
 pub async fn download_desktop_update(
     app_handle: AppHandle,
 ) -> Result<update::DesktopUpdateInfo, String> {
+    if !update::updates_enabled() {
+        return Err(update::UPDATE_DISABLED_REASON.to_string());
+    }
     update::download(&app_handle).await
 }
 

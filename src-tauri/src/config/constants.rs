@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 /// 捆绑的 Node.js 运行时版本（满足当前 DSH 的 v22.19.0+ 或 v24+ 要求）
-pub const NODE_VERSION: &str = "v22.22.0";
+pub const NODE_VERSION: &str = "v24.13.1";
 
 /// Node.js 官方下载地址
 pub const NODE_BASE_URL: &str = "https://nodejs.org/dist/";
@@ -11,7 +11,7 @@ pub const NODE_MIRROR_BASE_URL: &str = "https://npmmirror.com/mirrors/node/";
 
 /// 打包的 DeepSeek Harness 发行版下载地址（GitHub Release，默认首选源）
 pub const DSH_CORE_URL: &str =
-    "https://github.com/dsh-tauri-desk/deepseek-harness-pkg/releases/latest/download/";
+    "https://github.com/yzsnstotz/hanamesh-desktop-tauri/releases/download/runtime-0.1.5-alpha.1/";
 
 /// GitHub Release 的 ghfast.top 中转前缀（透传官方 URL，下载内容一致、
 /// 仍可做 SHA-256 完整性校验），用作官方直连失败时的兜底镜像。
@@ -47,18 +47,18 @@ pub const PNPM_MIRROR_BASE_URL: &str = "https://registry.npmmirror.com/pnpm/-/";
 /// Harness 服务地址与默认端口
 pub const DSH_HOST: &str = "http://127.0.0.1";
 /// 生产（release）默认端口
-pub const DSH_PORT: u16 = 3080;
+pub const DSH_PORT: u16 = 34580;
 /// 开发（debug）默认端口：与生产隔离，避免 `pnpm tauri dev` 与已安装桌面端
 /// 争用同一个 3080 端口冲突。
-pub const DSH_DEV_PORT: u16 = 3081;
+pub const DSH_DEV_PORT: u16 = 34581;
 
 /// 官方 Harness 用户数据目录名：release 构建的 `$DSH_HOME` 默认目录（`~/.dsh`，
 /// 与官方 node 安装保持一致）。
-pub const DSH_HOME_DIR_NAME: &str = ".dsh";
+pub const DSH_HOME_DIR_NAME: &str = ".hanamesh";
 /// 开发（debug）构建的用户数据目录名（`~/.dsh.dev`）：与生产数据目录隔离。
 /// 会话、档案、插件与主题等数据各自独立——`pnpm tauri dev` 与已安装桌面端
 /// 同时运行时互不干扰，也不会互相污染对方的会话数据。
-pub const DSH_HOME_DEV_DIR_NAME: &str = ".dsh.dev";
+pub const DSH_HOME_DEV_DIR_NAME: &str = ".hanamesh.dev";
 
 /// 开发构建在 AppData 下使用的独立子目录。Node、Harness、pnpm、Git 等可执行
 /// 核心不应与 release 共用，否则开发版更新/切换核心会替换正在运行的生产文件。
@@ -82,10 +82,6 @@ pub const CLI_ROOT_DEV_DIR_NAME: &str = "deepseek-harness-dev";
 pub const MINGIT_CORE_DIR: &str = "git";
 #[cfg_attr(not(windows), allow(dead_code))] // 仅 Windows 的 MinGit 安装路径使用
 pub const MINGIT_ENTRY_RELATIVE: &str = "cmd/git.exe";
-
-/// 旧版数据目录名：迁移前 $DSH_HOME 位于 `{app_data}/data/dsh`，
-/// 现仅用于 legacy 路径识别（见 service::migrate）。新 $DSH_HOME = 官方 `~/.dsh`。
-pub const DSH_DATA_DIR_NAME: &str = "dsh";
 
 /// 简单 Store 持久化
 pub const STORE_DAT_FILE: &str = ".store.dat";

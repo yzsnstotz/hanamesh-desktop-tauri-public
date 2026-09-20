@@ -54,6 +54,7 @@ ${match[1]}
   </g>
 </svg>
 `
+mkdirSync(join(root, '.tmp'), { recursive: true })
 writeFileSync(masterSvg, master)
 
 // 2. 用 tauri icon 生成整套图标到临时目录（.tmp 已在 .gitignore 中）

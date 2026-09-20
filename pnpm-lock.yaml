@@ -298,8 +298,12 @@ catalogs:
       version: 1.17.5
 
 patchedDependencies:
-  '@tauri-apps/plugin-http@2.6.0': 6bbec7f8a8e969a867d222e8b2b542d2dbd639ffbaf2184a4df47f330b6ad431
-  bumpp: 362685edd02f1561e78b740e2b4c1ec2bd8e266eb2e26a64055ae305cac1c3ac
+  '@tauri-apps/plugin-http@2.6.0':
+    hash: 6bbec7f8a8e969a867d222e8b2b542d2dbd639ffbaf2184a4df47f330b6ad431
+    path: patches/@tauri-apps__plugin-http@2.6.0.patch
+  bumpp:
+    hash: 362685edd02f1561e78b740e2b4c1ec2bd8e266eb2e26a64055ae305cac1c3ac
+    path: patches/bumpp.patch
 
 importers:
 
