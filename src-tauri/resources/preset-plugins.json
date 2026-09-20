@@ -1,25 +1,25 @@
 [
   {
     "id": "hanamesh-core",
-    "spec": "hanamesh-core@0.2.0-rc.15",
+    "spec": "hanamesh-core@0.2.0-rc.16",
     "name": "HanaMesh Core",
     "description": "HanaMesh workspace, identity, usage and application-host composition.",
     "repoUrl": "https://github.com/yzsnstotz/hanamesh-core",
     "defaultChecked": true
   },
   {
-    "id": "hanamesh-tether",
-    "spec": "hanamesh-tether@0.1.14",
-    "name": "HanaMesh Tether",
-    "description": "Optional HanaMesh device tether integration.",
-    "repoUrl": "https://github.com/yzsnstotz/hanamesh-tether"
+    "id": "dsh-plugin-tether",
+    "spec": "dsh-plugin-tether@0.1.14",
+    "name": "DSH Tether",
+    "description": "Use this computer's DSH from the companion mobile app.",
+    "repoUrl": "https://github.com/zexadev/dsh-tether"
   },
   {
-    "id": "hanamesh-coding-oauth",
-    "spec": "hanamesh-coding-oauth@0.8.5",
-    "name": "HanaMesh Coding OAuth",
-    "description": "Optional coding-provider OAuth integration.",
-    "repoUrl": "https://github.com/yzsnstotz/hanamesh-coding-oauth"
+    "id": "dsh-coding-subscription-oauth",
+    "spec": "dsh-coding-subscription-oauth@0.8.5",
+    "name": "Coding Subscription OAuth",
+    "description": "Use ChatGPT, Claude, and other coding subscriptions as model providers.",
+    "repoUrl": "https://github.com/lninghaha/dsh-coding-subscription-oauth"
   },
   {
     "id": "dshmarket",

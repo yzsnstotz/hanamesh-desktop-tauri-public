@@ -38,10 +38,12 @@ Download integrity verified for task 3
 Harness process started successfully: port=34580
 health check passed: healthy - 63/63 client modules ready
 
-core installed from localhost fixture registry:
-hanamesh-core 0.2.0-rc.15
+core + tether + coding OAuth installed:
+hanamesh-core 0.2.0-rc.16 (localhost fixture registry)
+dsh-plugin-tether 0.1.14 (public npm)
+dsh-coding-subscription-oauth 0.8.5 (public npm)
 Harness process started successfully: port=34580
-health check passed: healthy - 65/65 client modules ready
+health check passed: healthy - 66/66 client modules ready
 
 dshmarket installed from localhost fixture registry:
 dshmarket 1.47.0
@@ -59,29 +61,29 @@ UI 可访问性树核验到以下文本：
 本设备贡献累计
 使用记录：已安装 0.2.0-rc.5
 应用容器：已安装 0.1.0-rc.16
-hanamesh-core 0.2.0-rc.15
+hanamesh-core 0.2.0-rc.16
 https://market.hanamesh.com/catalog-source.json
 已启用
 HanaMesh Vibe Trading
+我的电脑
+Accounts & Models
 ```
 
-## 阻塞复现
+## 已关闭的阻塞
 
 ```text
-GET http://127.0.0.1:4873/hanamesh-tether -> 404
-GET http://127.0.0.1:4873/hanamesh-coding-oauth -> 404
-GET https://registry.npmjs.org/hanamesh-tether -> 404
-GET https://registry.npmjs.org/hanamesh-coding-oauth -> 404
+原 rc.2 候选错误地探测了不存在的 hanamesh-tether / hanamesh-coding-oauth。
+冻结路线与 npm 真件分别为 dsh-plugin-tether@0.1.14、
+dsh-coding-subscription-oauth@0.8.5；两者安装成功并在 REAL_TAURI 出现。
 
-open -a HanaMesh.app 'hanamesh://bound?source=o4-acceptance' -> exit 0
+POST /api/hanamesh/core/refresh -> 200
+open -a HanaMesh.app 'hanamesh://bound?source=o4-rc16-acceptance' -> exit 0
 desktop.log -> HANAMESH_BOUND_ACCEPTED
-POST /api/hanamesh/core/refresh -> 404, body: not found
-POST /api/hanamesh/core/health/recheck with same-origin headers -> 200
 ```
 
-安装包 `hanamesh-core@0.2.0-rc.15/lib/routes.js` 的路由集合只有：
-`state`、`consent`、`device/register`、`health`、`health/recheck`、
-`open-external`、`bind-link`、`diagnostics`；没有冻结要求的 `refresh`。
+`hanamesh-core@0.2.0-rc.16` 的回归测试先复现 404，再验证显式刷新绕过
+60 秒缓存、发出第二次贡献请求并把最新 `bound` 投影进公开状态。tgz SHA-256：
+`f967197fecc5c4383b7744a5a39e9b5980617458f305ae224805322576213053`。
 
 ## 真实路径零写入
 

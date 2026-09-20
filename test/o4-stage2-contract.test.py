@@ -15,10 +15,13 @@ class O4Stage2Contract(unittest.TestCase):
     def test_frozen_plugin_preset(self):
         presets = json.loads((ROOT / "src-tauri/resources/preset-plugins.json").read_text())
         by_id = {item["id"]: item for item in presets}
-        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.15")
+        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.16")
         self.assertTrue(by_id["hanamesh-core"]["defaultChecked"])
-        self.assertEqual(by_id["hanamesh-tether"]["spec"], "hanamesh-tether@0.1.14")
-        self.assertEqual(by_id["hanamesh-coding-oauth"]["spec"], "hanamesh-coding-oauth@0.8.5")
+        self.assertEqual(by_id["dsh-plugin-tether"]["spec"], "dsh-plugin-tether@0.1.14")
+        self.assertEqual(
+            by_id["dsh-coding-subscription-oauth"]["spec"],
+            "dsh-coding-subscription-oauth@0.8.5",
+        )
         self.assertEqual(by_id["dshmarket"]["spec"], "dshmarket@1.47.0")
 
     def test_shell_overlay_and_market_registry_are_owned_by_shell(self):
