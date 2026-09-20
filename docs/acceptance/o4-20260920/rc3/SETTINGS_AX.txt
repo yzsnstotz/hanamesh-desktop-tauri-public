@@ -1,7 +1,7 @@
-Captured: 2026-09-20T22:01+09:00
+Captured: 2026-09-21T00:19+09:00
 Source: REAL_TAURI accessibility tree
 App: /private/tmp/hm-o4-rc3-cargo-target/release/bundle/macos/HanaMesh.app
-Launch: O4_OFFLINE=1 scripts/o4/launch.sh built "/private/tmp/hm O4 rc3 用户路径 final"
+Launch: O4_OFFLINE=1 scripts/o4/launch.sh built "/private/tmp/hm O4 rc3 用户路径 current"
 
 container Settings
 button General
@@ -22,6 +22,6 @@ text 绑定状态：绑定后在网站查看
 text 本设备贡献累计
 text 暂不可用：NOT_CONNECTED
 text 组件
-text 使用记录：已安装 0.2.0-rc.6 应用容器：已安装 0.1.0-rc.17
+text 使用记录：已安装 0.2.0-rc.6 应用容器：已安装 0.1.0-rc.18
 text 关于
-text hanamesh-core 0.2.0-rc.18 · DSH >=0.1.5-alpha.1 <0.2.0（已实测 0.1.5-alpha.1、0.1.5-rc.2）
+text hanamesh-core 0.2.0-rc.20 · DSH >=0.1.5-alpha.1 <0.2.0（已实测 0.1.5-alpha.1、0.1.5-rc.2）

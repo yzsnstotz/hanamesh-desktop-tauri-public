@@ -721,7 +721,13 @@ fn read_modules_yaml(app_handle: &AppHandle) -> Option<String> {
 fn parse_store_dir_from_modules_yaml(content: &str) -> Option<String> {
     let raw = content
         .lines()
-        .find_map(|line| line.trim().strip_prefix("storeDir:").map(str::trim))?
+        .find_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("storeDir:")
+                .or_else(|| line.strip_prefix("\"storeDir\":"))
+                .map(str::trim)
+        })?
+        .trim_end_matches(',')
         .trim_matches(['"', '\''])
         .trim();
     if raw.is_empty() {
@@ -995,6 +1001,19 @@ storeDir: C:\\Users\\test\\AppData\\Local\\pnpm\\store\\v10
 virtualStoreDir: node_modules/.pnpm
 ";
         assert_eq!(parse_store_major_from_modules_yaml(content), Some(10));
+    }
+
+    #[test]
+    fn store_dir_parses_current_json_modules_metadata() {
+        let content = r#"{
+  "storeDir": "/tmp/Hana Mesh 用户/.local/share/pnpm/store/v11",
+  "virtualStoreDir": ".pnpm"
+}"#;
+        assert_eq!(
+            parse_store_dir_from_modules_yaml(content),
+            Some("/tmp/Hana Mesh 用户/.local/share/pnpm/store/v11".to_string())
+        );
+        assert_eq!(parse_store_major_from_modules_yaml(content), Some(11));
     }
 
     #[test]

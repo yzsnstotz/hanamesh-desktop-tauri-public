@@ -1,0 +1,19 @@
+Captured: 2026-09-21T00:20+09:00
+Source: REAL_TAURI accessibility tree and library event receipt
+App: /private/tmp/hm-o4-rc3-cargo-target/release/bundle/macos/HanaMesh.app
+Launch: scripts/o4/launch.sh built "/private/tmp/hm O4 rc3 用户路径 current"
+
+heading 应用库
+container HanaMesh Vibe Trading
+text 可移植 Vibe Trading Hana 应用。
+text HanaMesh · 0.1.0-rc.13 已安装，重启 DSH 后可打开
+text 安装完成，重启 DSH 后可打开
+
+installed package: @hanamesh/app-vibe-trading 0.1.0-rc.15
+event: library.install-done
+status: restart-required
+runtime source: file:
+
+note: catalog-source.json card metadata still labels the app 0.1.0-rc.13;
+      the registry-resolved package manifest, installed package.json, and
+      library.install-done receipt identify the installed package as 0.1.0-rc.15.

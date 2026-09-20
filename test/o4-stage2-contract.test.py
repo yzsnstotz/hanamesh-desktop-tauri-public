@@ -17,7 +17,7 @@ class O4Stage2Contract(unittest.TestCase):
     def test_frozen_plugin_preset(self):
         presets = json.loads((ROOT / "src-tauri/resources/preset-plugins.json").read_text())
         by_id = {item["id"]: item for item in presets}
-        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.18")
+        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.20")
         self.assertTrue(by_id["hanamesh-core"]["defaultChecked"])
         self.assertEqual(by_id["dsh-plugin-tether"]["spec"], "dsh-plugin-tether@0.1.14")
         self.assertEqual(
@@ -32,16 +32,16 @@ class O4Stage2Contract(unittest.TestCase):
         bundle = core["bundled"]
         expected = {
             "hanamesh-core": (
-                "hanamesh-core-0.2.0-rc.18.tgz",
-                "ba9055410792edaf05d8fb298f043b53354e0bb60b37934373c404ffc8a64fce",
+                "hanamesh-core-0.2.0-rc.20.tgz",
+                "b54e883fc4b223f75ac247b1bed9c2f20084ea25ba79e322ce41e316d7641a95",
             ),
             "hanamesh-usage": (
                 "hanamesh-usage-0.2.0-rc.6.tgz",
                 "c725f36da2f09bd363eea61405e3c05fae29ffb57af7ca4c174ce9ae1e0febef",
             ),
             "@hanamesh/dsh-app-host": (
-                "hanamesh-dsh-app-host-0.1.0-rc.17.tgz",
-                "008b5f729f4a0c677e0a2e0b760febdc9d14c2398cd8df04daa575813677cca9",
+                "hanamesh-dsh-app-host-0.1.0-rc.18.tgz",
+                "59bfe7f805509ea0f3881c13687f6ee3e0519ba949b0ec5fe5a4bebb78f8f402",
             ),
             "@hanamesh/lib-provision": (
                 "hanamesh-lib-provision-0.1.0-rc.1.tgz",
@@ -99,6 +99,7 @@ class O4Stage2Contract(unittest.TestCase):
             "ENV-SIM-02",
             "ENV-SIM-03",
             "ENV-SIM-04",
+            "ENV-SIM-05",
         ):
             self.assertIn(required, acceptance)
         self.assertRegex(acceptance, r"\| macOS arm64（14\+） \| PASS \|")
@@ -109,7 +110,13 @@ class O4Stage2Contract(unittest.TestCase):
             "Linux arm64 / Windows arm64",
         ):
             self.assertIn(f"| {platform} | NOT_RUN | `ENV-MACHINES` |", acceptance)
-        for simulation in ("ENV-SIM-01", "ENV-SIM-02", "ENV-SIM-03", "ENV-SIM-04"):
+        for simulation in (
+            "ENV-SIM-01",
+            "ENV-SIM-02",
+            "ENV-SIM-03",
+            "ENV-SIM-04",
+            "ENV-SIM-05",
+        ):
             self.assertRegex(acceptance, rf"\| {simulation} \|[^\n]+\| PASS(?: \([^\n]+\))? \|")
 
     def test_shell_overlay_and_market_registry_are_owned_by_shell(self):
@@ -123,6 +130,33 @@ class O4Stage2Contract(unittest.TestCase):
         self.assertIn("profile_name", overlay)
         self.assertIn("node_binary", overlay)
         self.assertIn("dsh_bin", overlay)
+        self.assertIn('get("hanamesh")', overlay)
+        self.assertIn('get("library")', overlay)
+        self.assertIn('get("registry")', overlay)
+        self.assertIn('get("allowPrerelease")', overlay)
+        self.assertIn("pathToFileURL", overlay)
+        self.assertIn("${nodeDir}${delimiter}${inherited}", overlay)
+        self.assertIn("replace_file_atomically", overlay)
+        self.assertIn("incomplete managed block", overlay)
+
+        upstream = (ROOT / "docs/UPSTREAM.md").read_text()
+        acceptance = (ROOT / "docs/acceptance/O4.md").read_text()
+        for document in (upstream, acceptance):
+            self.assertIn("hanamesh.library.registry", document)
+            self.assertIn("hanamesh.library.allowPrerelease", document)
+            self.assertIn("https://registry.npmjs.org", document)
+        self.assertIn("本轮无", acceptance)
+
+    def test_process_platform_has_windows_macos_and_linux_launchers(self):
+        opener = (ROOT / "packages/dsh-tauri/src/host/utils/open.ts").read_text()
+        for required in (
+            "process.platform === 'win32'",
+            "process.platform === 'darwin'",
+            "rundll32.exe",
+            "open",
+            "xdg-open",
+        ):
+            self.assertIn(required, opener)
 
     def test_deep_link_and_offline_runtime_are_wired(self):
         cargo = (ROOT / "src-tauri/Cargo.toml").read_text()

@@ -20,7 +20,7 @@ The `0.1.0-rc.3` candidate adds only HanaMesh-owned shell seams on top of the
 same upstream base: bundled pinned runtime staging, a shell-generated app-host
 overlay, preset plugin metadata, the strict `hanamesh://bound` ingress, and a
 single iframe refresh bridge. It refreshes the offline first-party closure to
-core rc.18, usage rc.6, app-host rc.17, lib-provision rc.1, and Zod 4.5.4, and
+core rc.20, usage rc.6, app-host rc.18, lib-provision rc.1, and Zod 4.5.4, and
 adds bounded download failures, proxy passthrough, and pre-install disk checks.
 The generated runtime archives are ignored from Git and are reproduced from the
 checked-in lock file with SHA-256 verification.
@@ -29,3 +29,51 @@ The release app is approximately 314 MiB on macOS because it carries Node,
 the pinned HanaMesh DSH runtime, and pnpm. No upstream update/release endpoint
 was restored, and `LICENSE` plus `LICENSE.details` remain byte-for-byte
 unchanged.
+
+## HanaMesh library install overrides
+
+The shell reads two optional values from the HanaMesh DSH settings file
+(`$DSH_HOME/settings.yaml`; release default `~/.hanamesh/settings.yaml`) before
+regenerating the app-host launch overlay:
+
+```yaml
+hanamesh:
+  library:
+    registry: http://127.0.0.1:4873
+    allowPrerelease: true
+```
+
+- `hanamesh.library.registry` accepts only a valid `http` or `https` URL. Its
+  default, and the fallback for invalid values, is
+  `https://registry.npmjs.org`.
+- `hanamesh.library.allowPrerelease` accepts only a YAML boolean. Its default,
+  and the fallback for invalid values, is `false`.
+
+These settings change only application-package lookup. Runtime archives may
+continue to use a verified `file:` source and remain protected by their pinned
+SHA-256 values.
+
+For a valid registry override, the shell also maintains a marked
+`HANAMESH LIBRARY REGISTRY` block in the active profile's `.npmrc`. This passes
+the same registry to the DSH/pnpm install subprocess that app-host invokes.
+Removing or invalidating the setting removes only that marked block; unrelated
+`.npmrc` content is preserved.
+
+App-host deliberately restricts subprocess `PATH` to the configured Node
+directory plus system bins. Before launch, the shell therefore copies its own
+generated pnpm launcher beside the bundled Node (`pnpm` on macOS/Linux;
+`pnpm.cmd` and `pnpm.ps1` on Windows). It also reads the profile's current
+pnpm store from `.modules.yaml` and pins that store inside the copied launcher,
+because app-host intentionally strips ambient pnpm environment variables. The
+launcher still resolves only the shell-managed bundled pnpm and does not probe
+an arbitrary host runtime. The configured DSH entry is likewise a shell-owned
+ESM bridge: it restores the bundled Node directory with Node's platform-native
+`path.delimiter` before importing the pinned DSH entry. This keeps pnpm
+resolution valid on Windows even though app-host's rc.18 child `PATH` builder
+uses POSIX separators internally.
+
+The byte-exact app-host rc.18 tgz still contains upstream
+`docs/PROVENANCE.json` metadata naming rc.12 / `PARTIAL` / `UNLICENSED`. That
+embedded document is stale and is not a runtime input; the same archive's
+`package.json` identifies rc.18 and MIT. HanaMesh records the inconsistency here
+instead of rewriting the upstream tgz and invalidating its registered SHA-256.

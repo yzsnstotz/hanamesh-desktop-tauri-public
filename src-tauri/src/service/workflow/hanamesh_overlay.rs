@@ -1,10 +1,33 @@
 //! Shell-owned, regenerated launch overlay. Never edits a user's profile patch.
 
 use serde::Serialize;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
+use url::Url;
 
 const CATALOG_SOURCE: &str = "https://market.hanamesh.com/catalog-source.json";
+const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
+const NPMRC_BEGIN: &str = "# BEGIN HANAMESH LIBRARY REGISTRY";
+const NPMRC_END: &str = "# END HANAMESH LIBRARY REGISTRY";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LibrarySettings {
+    registry: String,
+    registry_override: Option<String>,
+    allow_prerelease: bool,
+}
+
+impl Default for LibrarySettings {
+    fn default() -> Self {
+        Self {
+            registry: DEFAULT_REGISTRY.to_string(),
+            registry_override: None,
+            allow_prerelease: false,
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,7 +60,275 @@ struct Entry<'a> {
     config: AppHostConfig<'a>,
 }
 
-fn render(profile: &Path, profile_name: &str, node: &Path, dsh: &Path) -> Result<String, String> {
+fn valid_registry(raw: &str) -> Option<String> {
+    let candidate = raw.trim();
+    if candidate.chars().any(char::is_control) {
+        return None;
+    }
+    let parsed = Url::parse(candidate).ok()?;
+    if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
+        Some(candidate.to_string())
+    } else {
+        None
+    }
+}
+
+fn library_settings_from_yaml(raw: &str) -> LibrarySettings {
+    let mut settings = LibrarySettings::default();
+    let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(raw) else {
+        return settings;
+    };
+    let Some(library) = document
+        .get("hanamesh")
+        .and_then(|value| value.get("library"))
+    else {
+        return settings;
+    };
+    if let Some(registry) = library
+        .get("registry")
+        .and_then(serde_yaml::Value::as_str)
+        .and_then(valid_registry)
+    {
+        settings.registry_override = Some(registry.clone());
+        settings.registry = registry;
+    }
+    if let Some(allow_prerelease) = library
+        .get("allowPrerelease")
+        .and_then(serde_yaml::Value::as_bool)
+    {
+        settings.allow_prerelease = allow_prerelease;
+    }
+    settings
+}
+
+fn load_library_settings(path: &Path) -> LibrarySettings {
+    std::fs::read_to_string(path)
+        .map(|raw| library_settings_from_yaml(&raw))
+        .unwrap_or_default()
+}
+
+fn update_profile_npmrc(original: &str, registry_override: Option<&str>) -> Result<String, String> {
+    let mut output = String::with_capacity(original.len());
+    let mut in_managed_block = false;
+    for line in original.split_inclusive('\n') {
+        let marker = line.trim_end_matches(['\r', '\n']);
+        if marker == NPMRC_BEGIN {
+            if in_managed_block {
+                return Err("HANAMESH_REGISTRY_CONFIG_FAILED: nested managed block".to_string());
+            }
+            in_managed_block = true;
+            continue;
+        }
+        if marker == NPMRC_END {
+            if !in_managed_block {
+                return Err(
+                    "HANAMESH_REGISTRY_CONFIG_FAILED: unmatched managed block end".to_string(),
+                );
+            }
+            in_managed_block = false;
+            continue;
+        }
+        if !in_managed_block {
+            output.push_str(line);
+        }
+    }
+    if in_managed_block {
+        return Err("HANAMESH_REGISTRY_CONFIG_FAILED: incomplete managed block".to_string());
+    }
+    if let Some(registry) = registry_override {
+        if !output.is_empty() && !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(NPMRC_BEGIN);
+        output.push('\n');
+        output.push_str("registry=");
+        output.push_str(registry);
+        output.push('\n');
+        output.push_str(NPMRC_END);
+        output.push('\n');
+    }
+    Ok(output)
+}
+
+#[cfg(not(windows))]
+fn replace_file_atomically(temp: &Path, path: &Path) -> std::io::Result<()> {
+    std::fs::rename(temp, path)
+}
+
+#[cfg(windows)]
+fn replace_file_atomically(temp: &Path, path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let temp_wide: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+    let path_wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let moved = unsafe {
+        MoveFileExW(
+            temp_wide.as_ptr(),
+            path_wide.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if moved == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn write_text_atomically(path: &Path, content: &str, code: &str) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{code}: {} has no parent directory", path.display()))?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("hanamesh");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), nonce));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        replace_file_atomically(&temp, path)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("{code}: {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
+fn sync_profile_registry(profile: &Path, settings: &LibrarySettings) -> Result<(), String> {
+    let path = profile.join(".npmrc");
+    let original = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(format!(
+                "HANAMESH_REGISTRY_CONFIG_FAILED: read {}: {error}",
+                path.display()
+            ))
+        }
+    };
+    let updated = update_profile_npmrc(&original, settings.registry_override.as_deref())?;
+    if updated != original {
+        write_text_atomically(&path, &updated, "HANAMESH_REGISTRY_CONFIG_FAILED")?;
+    }
+    Ok(())
+}
+
+fn render_dsh_bridge(dsh: &Path) -> Result<String, String> {
+    let target = serde_json::to_string(&dsh.to_string_lossy().as_ref())
+        .map_err(|error| format!("HANAMESH_DSH_BRIDGE_SERIALIZE_FAILED: {error}"))?;
+    Ok(format!(
+        "import {{ delimiter, dirname }} from \"node:path\";\n\
+         import {{ pathToFileURL }} from \"node:url\";\n\
+         const target = {target};\n\
+         const nodeDir = dirname(process.execPath);\n\
+         const inherited = process.env.PATH ?? \"\";\n\
+         process.env.PATH = inherited ? `${{nodeDir}}${{delimiter}}${{inherited}}` : nodeDir;\n\
+         process.argv[1] = target;\n\
+         await import(pathToFileURL(target).href);\n"
+    ))
+}
+
+fn write_dsh_bridge(dir: &Path, dsh: &Path) -> Result<PathBuf, String> {
+    let path = dir.join("hanamesh-dsh-bridge.mjs");
+    let body = render_dsh_bridge(dsh)?;
+    write_text_atomically(&path, &body, "HANAMESH_DSH_BRIDGE_WRITE_FAILED")?;
+    Ok(path)
+}
+
+fn pnpm_launcher_names(platform: &str) -> Result<&'static [&'static str], String> {
+    match platform {
+        "macos" | "linux" => Ok(&["pnpm"]),
+        "windows" => Ok(&["pnpm.cmd", "pnpm.ps1"]),
+        _ => Err(format!(
+            "HANAMESH_PNPM_LAUNCHER_FAILED: unsupported platform {platform}"
+        )),
+    }
+}
+
+fn sync_app_host_pnpm_launchers(
+    source_dir: &Path,
+    node: &Path,
+    platform: &str,
+    store_dir: Option<&str>,
+) -> Result<(), String> {
+    let destination_dir = node.parent().ok_or_else(|| {
+        "HANAMESH_PNPM_LAUNCHER_FAILED: nodeBinary has no parent directory".to_string()
+    })?;
+    for name in pnpm_launcher_names(platform)? {
+        let source = source_dir.join(name);
+        let destination = destination_dir.join(name);
+        std::fs::copy(&source, &destination).map_err(|error| {
+            format!(
+                "HANAMESH_PNPM_LAUNCHER_FAILED: {} -> {}: {error}",
+                source.display(),
+                destination.display()
+            )
+        })?;
+        if let Some(store_dir) = store_dir {
+            let original = std::fs::read_to_string(&destination).map_err(|error| {
+                format!(
+                    "HANAMESH_PNPM_LAUNCHER_FAILED: read {}: {error}",
+                    destination.display()
+                )
+            })?;
+            let quoted = match *name {
+                "pnpm" => format!("'{}'", store_dir.replace('\'', "'\\''")),
+                "pnpm.cmd" => store_dir.replace('%', "%%"),
+                "pnpm.ps1" => format!("'{}'", store_dir.replace('\'', "''")),
+                _ => unreachable!("launcher names are platform controlled"),
+            };
+            let prefix = match *name {
+                "pnpm" => format!(
+                    "export PNPM_CONFIG_STORE_DIR={quoted}\nexport npm_config_store_dir={quoted}\n"
+                ),
+                "pnpm.cmd" => format!(
+                    "@set \"PNPM_CONFIG_STORE_DIR={quoted}\"\r\n@set \"npm_config_store_dir={quoted}\"\r\n"
+                ),
+                "pnpm.ps1" => format!(
+                    "$env:PNPM_CONFIG_STORE_DIR = {quoted}\r\n$env:npm_config_store_dir = {quoted}\r\n"
+                ),
+                _ => unreachable!("launcher names are platform controlled"),
+            };
+            let updated = if *name == "pnpm" {
+                original
+                    .split_once('\n')
+                    .map(|(shebang, body)| format!("{shebang}\n{prefix}{body}"))
+                    .unwrap_or_else(|| format!("{prefix}{original}"))
+            } else {
+                format!("{prefix}{original}")
+            };
+            std::fs::write(&destination, updated).map_err(|error| {
+                format!(
+                    "HANAMESH_PNPM_LAUNCHER_FAILED: write {}: {error}",
+                    destination.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn render(
+    profile: &Path,
+    profile_name: &str,
+    node: &Path,
+    dsh: &Path,
+    settings: &LibrarySettings,
+) -> Result<String, String> {
     serde_yaml::to_string(&vec![Entry {
         id: "hanamesh-app-host",
         config: AppHostConfig {
@@ -50,8 +341,8 @@ fn render(profile: &Path, profile_name: &str, node: &Path, dsh: &Path) -> Result
                 profile_dir: profile.to_string_lossy().into_owned(),
                 profile_name,
                 dsh_bin: dsh.to_string_lossy().into_owned(),
-                registry: "https://registry.npmjs.org",
-                allow_prerelease: false,
+                registry: &settings.registry,
+                allow_prerelease: settings.allow_prerelease,
             },
         },
     }])
@@ -88,15 +379,28 @@ pub fn write_if_installed(
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("HANAMESH_OVERLAY_DIR_FAILED: {error}"))?;
     let path = dir.join("hanamesh-app-host.patch.yml");
-    let body = render(&profile, profile_name, node, dsh)?;
-    std::fs::write(&path, body)
-        .map_err(|error| format!("HANAMESH_OVERLAY_WRITE_FAILED: {error}"))?;
+    let settings =
+        load_library_settings(&crate::config::get_dsh_data_path(app).join("settings.yaml"));
+    let store_dir = crate::service::plugin::profile_store_base_dir(app);
+    sync_profile_registry(&profile, &settings)?;
+    sync_app_host_pnpm_launchers(
+        &crate::service::cli::get_bin_dir(app),
+        node,
+        std::env::consts::OS,
+        store_dir.as_deref(),
+    )?;
+    let dsh_bridge = write_dsh_bridge(&dir, dsh)?;
+    let body = render(&profile, profile_name, node, &dsh_bridge, &settings)?;
+    write_text_atomically(&path, &body, "HANAMESH_OVERLAY_WRITE_FAILED")?;
     Ok(Some(path))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{profile_has_core, render};
+    use super::{
+        library_settings_from_yaml, pnpm_launcher_names, profile_has_core, render,
+        render_dsh_bridge, sync_app_host_pnpm_launchers, update_profile_npmrc, LibrarySettings,
+    };
     use std::path::Path;
 
     #[test]
@@ -106,6 +410,7 @@ mod tests {
             "tauri",
             Path::new("/tmp/node"),
             Path::new("/tmp/dsh"),
+            &LibrarySettings::default(),
         )
         .expect("render overlay");
         assert!(yaml.contains("id: hanamesh-app-host"));
@@ -114,6 +419,166 @@ mod tests {
         assert!(yaml.contains("registry: https://registry.npmjs.org"));
         assert!(yaml.contains("allowPrerelease: false"));
         assert!(!yaml.contains("cordis.patch.yml"));
+    }
+
+    #[test]
+    fn reads_library_install_overrides_from_nested_settings() {
+        let settings = library_settings_from_yaml(
+            r#"
+hanamesh:
+  library:
+    registry: http://127.0.0.1:4873
+    allowPrerelease: true
+"#,
+        );
+        assert_eq!(settings.registry, "http://127.0.0.1:4873");
+        assert!(settings.allow_prerelease);
+
+        let yaml = render(
+            Path::new("/tmp/profile"),
+            "tauri",
+            Path::new("/tmp/node"),
+            Path::new("/tmp/dsh"),
+            &settings,
+        )
+        .expect("render override");
+        assert!(yaml.contains("registry: http://127.0.0.1:4873"));
+        assert!(yaml.contains("allowPrerelease: true"));
+    }
+
+    #[test]
+    fn rejects_non_http_registry_without_discarding_boolean_override() {
+        let settings = library_settings_from_yaml(
+            r#"
+hanamesh:
+  library:
+    registry: file:///tmp/registry
+    allowPrerelease: true
+"#,
+        );
+        assert_eq!(settings.registry, "https://registry.npmjs.org");
+        assert!(settings.allow_prerelease);
+    }
+
+    #[test]
+    fn rejects_registry_values_that_could_inject_npmrc_lines() {
+        let settings = library_settings_from_yaml(
+            "hanamesh:\n  library:\n    registry: |\n      https://registry.example.test\n      strict-ssl=false\n",
+        );
+        assert_eq!(settings, LibrarySettings::default());
+    }
+
+    #[test]
+    fn malformed_or_wrong_typed_settings_use_safe_defaults() {
+        for raw in [
+            "not: [valid",
+            "hanamesh:\n  library:\n    registry: 42\n    allowPrerelease: yes\n",
+            "hanamesh:\n  library:\n    registry: https://\n    allowPrerelease: false\n",
+        ] {
+            assert_eq!(library_settings_from_yaml(raw), LibrarySettings::default());
+        }
+    }
+
+    #[test]
+    fn managed_registry_block_preserves_unrelated_npmrc_settings() {
+        let original = "confirmModulesPurge=false\nstrict-peer-dependencies=false\n";
+        let with_override = update_profile_npmrc(original, Some("http://127.0.0.1:4873")).unwrap();
+        assert!(with_override.contains("confirmModulesPurge=false"));
+        assert!(with_override.contains("strict-peer-dependencies=false"));
+        assert!(with_override.contains("registry=http://127.0.0.1:4873"));
+        assert_eq!(
+            update_profile_npmrc(&with_override, Some("http://127.0.0.1:4873")).unwrap(),
+            with_override,
+        );
+
+        let restored = update_profile_npmrc(&with_override, None).unwrap();
+        assert_eq!(restored, original);
+        assert!(!restored.contains("127.0.0.1:4873"));
+    }
+
+    #[test]
+    fn invalid_registry_never_creates_a_managed_npmrc_override() {
+        let settings = library_settings_from_yaml(
+            "hanamesh:\n  library:\n    registry: file:///tmp/registry\n",
+        );
+        assert_eq!(settings.registry_override, None);
+        assert_eq!(
+            update_profile_npmrc(
+                "confirmModulesPurge=false\n",
+                settings.registry_override.as_deref(),
+            )
+            .unwrap(),
+            "confirmModulesPurge=false\n"
+        );
+    }
+
+    #[test]
+    fn malformed_managed_registry_blocks_fail_closed() {
+        for original in [
+            "strict-ssl=true\n# BEGIN HANAMESH LIBRARY REGISTRY\nregistry=https://old.test\n",
+            "strict-ssl=true\n# END HANAMESH LIBRARY REGISTRY\n",
+            "# BEGIN HANAMESH LIBRARY REGISTRY\n# BEGIN HANAMESH LIBRARY REGISTRY\n",
+        ] {
+            assert!(update_profile_npmrc(original, None).is_err());
+        }
+    }
+
+    #[test]
+    fn marker_substrings_in_user_values_are_not_removed() {
+        let original = "note=# BEGIN HANAMESH LIBRARY REGISTRY\n";
+        assert_eq!(update_profile_npmrc(original, None).unwrap(), original);
+    }
+
+    #[test]
+    fn dsh_bridge_restores_a_platform_delimited_path_before_loading_dsh() {
+        let bridge = render_dsh_bridge(Path::new("C:\\Hana Mesh 用户\\dsh.mjs")).unwrap();
+        assert!(bridge.contains("dirname(process.execPath)"));
+        assert!(bridge.contains("${nodeDir}${delimiter}${inherited}"));
+        assert!(bridge.contains("process.argv[1] = target"));
+        assert!(bridge.contains(r#"C:\\Hana Mesh 用户\\dsh.mjs"#));
+    }
+
+    #[test]
+    fn pnpm_launcher_mapping_covers_all_supported_platforms() {
+        assert_eq!(pnpm_launcher_names("macos").unwrap(), &["pnpm"]);
+        assert_eq!(pnpm_launcher_names("linux").unwrap(), &["pnpm"]);
+        assert_eq!(
+            pnpm_launcher_names("windows").unwrap(),
+            &["pnpm.cmd", "pnpm.ps1"]
+        );
+        assert!(pnpm_launcher_names("freebsd").is_err());
+    }
+
+    #[test]
+    fn app_host_gets_the_shell_owned_pnpm_launcher_next_to_node() {
+        let root = std::env::temp_dir().join(format!(
+            "hanamesh-app-host-path-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = root.join("source");
+        let runtime_bin = root.join("runtime/bin");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&runtime_bin).unwrap();
+        std::fs::write(source.join("pnpm"), "#!/bin/sh\nowned shim").unwrap();
+        let node = runtime_bin.join("node");
+        std::fs::write(&node, "node").unwrap();
+
+        sync_app_host_pnpm_launchers(
+            &source,
+            &node,
+            "macos",
+            Some("/tmp/Hana Mesh 用户/pnpm/store"),
+        )
+        .unwrap();
+        let launcher = std::fs::read_to_string(runtime_bin.join("pnpm")).unwrap();
+        assert!(launcher.starts_with("#!/bin/sh\nexport PNPM_CONFIG_STORE_DIR="));
+        assert!(launcher.contains("'/tmp/Hana Mesh 用户/pnpm/store'"));
+        assert!(launcher.ends_with("owned shim"));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
