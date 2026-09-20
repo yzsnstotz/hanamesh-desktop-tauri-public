@@ -69,9 +69,19 @@ that adds one entry to the JSON array:
 | `fix`         | no       | Yellow "fix" chip, checked by default — reserved for Windows minimal-mode fixes (defaults to `false`) |
 | `winOnly`     | no       | Only listed on Windows (defaults to `false`)                            |
 
-`id` must be unique across the file. The plugin itself is **not** vendored into
-this repository — it is installed on the user's machine from `spec` at setup
-time, so the PR only needs to add the JSON entry.
+`id` must be unique across the file. Community plugins are not vendored: they
+are installed from `spec` at setup time. HanaMesh-owned default plugins may add
+a `bundled` closure containing a main tgz plus SHA-256-pinned local overrides.
+Those artifacts live in `first-party-plugins/`, are verified before use, and are
+copied into the active profile's `.hanamesh-bundles/` directory so installation
+and later pnpm operations remain offline and independent of the app's location.
+Third-party optional plugins must not use this field.
+
+`@hanamesh/lib-provision` is carried as a support dependency of
+`@hanamesh/dsh-app-host`; it is not a separate default plugin or user-facing
+wizard entry. `zod@4.5.4` is likewise carried as the exact MIT-licensed runtime
+dependency required by the app host; its upstream `LICENSE` remains inside the
+tgz. Neither support dependency becomes a selectable plugin.
 
 ### Built-in (internal) plugins
 

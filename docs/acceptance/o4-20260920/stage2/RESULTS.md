@@ -6,17 +6,14 @@
 
 ```text
 python3 test/o4-stage2-contract.test.py
-Ran 4 tests in 0.001s — OK
+Ran 5 tests in 0.003s — OK
 
-vitest hanamesh-bound.test.ts apply.test.ts
-Test Files 2 passed (2)
-Tests 5 passed (5)
+vitest plugin-resource-closure.test.ts hanamesh-bound.test.ts apply.test.ts
+Test Files 3 passed (3)
+Tests 8 passed (8)
 
-cargo test accepts_only_the_frozen_bound_shape
-1 passed; 0 failed
-
-cargo test hanamesh_overlay
-2 passed; 0 failed
+cargo test --lib
+567 passed; 0 failed
 
 tsc --noEmit
 exit 0
@@ -24,6 +21,52 @@ exit 0
 pnpm tauri build --bundles app
 Finished 1 bundle: HanaMesh.app
 ```
+
+## P06 完全断网首装闭合
+
+```text
+O4_OFFLINE=1
+HOME=/private/tmp/hm-o4-offline-rc17-selfcontained/home
+DSH_HOME=/private/tmp/hm-o4-offline-rc17-selfcontained/home/hanamesh-home
+port=34581
+
+Preinstall plugins installed successfully: ["hanamesh-core"]
+Harness process started successfully: port=34581
+health check passed: healthy - 65/65 client modules ready
+
+profile dependencies:
+hanamesh-core -> file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.17.tgz
+@hanamesh/lib-provision -> file:./.hanamesh-bundles/hanamesh-lib-provision-0.1.0-rc.1.tgz
+zod -> file:./.hanamesh-bundles/zod-4.5.4.tgz
+profile bundles: hanamesh-core
+
+installed package manifests:
+hanamesh-core 0.2.0-rc.17
+hanamesh-usage 0.2.0-rc.5
+@hanamesh/dsh-app-host 0.1.0-rc.16
+@hanamesh/lib-provision 0.1.0-rc.1
+zod 4.5.4
+
+registry.npmjs / ECONNREFUSED / NETWORK_ERROR / PREINSTALL_FAILED /
+DANGLING_LINK_UNINSTALLING: 0 log matches
+REAL_UI: 首页显示“应用库”与“打开 HanaMesh 设置”
+```
+
+34580 当时被另一个同任务的隔离实例占用，应用按既有端口愈合规则使用 34581；
+验证后两个隔离 harness 均已关闭，34580、34581、3080、3081 均无监听。
+
+`.app` 内五份离线 tgz 的 SHA-256：
+
+```text
+9a0089cba96c289dff810a84b55b00d938ba585194bf82edf56ce0fdb30d0deb  hanamesh-core-0.2.0-rc.17.tgz
+d0e66da926174e5bf8843a850601fdd39225bb69dd9e0da60ef67935ce2575b4  hanamesh-usage-0.2.0-rc.5.tgz
+2e890db4d1c4a96c362b140fe4cba02f7c5cb18ef4f00fe8b536735a266a3940  hanamesh-dsh-app-host-0.1.0-rc.16.tgz
+386d57361ccc3c8578f54cad8137acc291dd72e01b3ff987e65dfaa716f2e0b0  hanamesh-lib-provision-0.1.0-rc.1.tgz
+51f51d886af1428713bf52b4e795afa43e2b43956b8483c9a92590f4c5a7b296  zod-4.5.4.tgz
+```
+
+最终 rc.17 release `.app` 为 `316M`；可执行文件 25,512,032 bytes，SHA-256：
+`fb4f788c061ab8cdb2d327a78f91e4371c20795a2edd1edb194564db566f835f`。
 
 ## REAL_TAURI / REAL_UI
 

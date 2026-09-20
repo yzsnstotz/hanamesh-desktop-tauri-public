@@ -7,10 +7,34 @@
 
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+#[cfg(debug_assertions)]
+use std::path::Path;
+use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 use crate::config;
+
+/// 随客户端发布、按摘要校验的插件闭包 tgz。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledArtifactInfo {
+    pub artifact: String,
+    pub sha256: String,
+}
+
+/// 一个普通预设的离线安装闭包：主包、传递依赖覆盖与非插件支持依赖。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledPluginInfo {
+    pub package: String,
+    pub artifact: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub overrides: std::collections::HashMap<String, BundledArtifactInfo>,
+    /// 必须作为 profile 根依赖存在、但不能进入 dsh.profile.bundles 的 peer/runtime 包。
+    #[serde(default)]
+    pub support_dependencies: std::collections::HashMap<String, BundledArtifactInfo>,
+}
 
 /// 预设插件清单文件名
 const PRESET_PLUGINS_FILE: &str = "preset-plugins.json";
@@ -36,6 +60,9 @@ pub struct PreinstallPluginInfo {
     /// 默认与 `id` 相同；scoped 包或 id 与包名不同时显式指定。
     #[serde(default)]
     pub package: Option<String>,
+    /// 可选的离线安装闭包；存在时绝不回落到 registry spec。
+    #[serde(default)]
+    pub bundled: Option<BundledPluginInfo>,
     pub name: String,
     pub description: String,
     pub repo_url: String,
@@ -177,6 +204,7 @@ fn discover_dev_internal_plugins_at(root: &Path) -> Vec<DevPluginCandidate> {
                 spec: name.clone(),
                 internal: true,
                 package: Some(name.clone()),
+                bundled: None,
                 name: name.clone(),
                 description: manifest.description.unwrap_or_default(),
                 repo_url,
@@ -692,6 +720,33 @@ mod tests {
     }
 
     #[test]
+    fn preset_manifest_parses_bundled_offline_suite() {
+        let raw = r#"[{
+          "id":"hanamesh-core",
+          "spec":"hanamesh-core@0.2.0-rc.16",
+          "name":"Core",
+          "description":"",
+          "repoUrl":"u",
+          "bundled":{
+            "package":"hanamesh-core",
+            "artifact":"core.tgz",
+            "sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "overrides":{
+              "hanamesh-usage":{
+                "artifact":"usage.tgz",
+                "sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            }
+          }
+        }]"#;
+        let presets = parse_plugins(raw, false).expect("bundled preset should parse");
+        let bundled = presets[0].bundled.as_ref().expect("bundled metadata");
+        assert_eq!(bundled.package, "hanamesh-core");
+        assert_eq!(bundled.artifact, "core.tgz");
+        assert_eq!(bundled.overrides["hanamesh-usage"].artifact, "usage.tgz");
+    }
+
+    #[test]
     fn legacy_cleanup_continues_after_failure_and_aggregates_errors() {
         let root = std::env::temp_dir().join(format!("dsh-legacy-cleanup-{}", std::process::id()));
         let first = root.join("a");
@@ -1001,6 +1056,7 @@ mod tests {
                 spec: "dsh-tauri".into(),
                 internal: true,
                 package: Some("dsh-tauri".into()),
+                bundled: None,
                 name: "dsh-tauri".into(),
                 description: "static desc".into(),
                 repo_url: "static".into(),
@@ -1014,6 +1070,7 @@ mod tests {
                 spec: "keep-static".into(),
                 internal: true,
                 package: Some("keep-static".into()),
+                bundled: None,
                 name: "keep-static".into(),
                 description: String::new(),
                 repo_url: String::new(),

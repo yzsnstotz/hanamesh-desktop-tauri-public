@@ -1,11 +1,36 @@
 [
   {
     "id": "hanamesh-core",
-    "spec": "hanamesh-core@0.2.0-rc.16",
+    "spec": "hanamesh-core@0.2.0-rc.17",
     "name": "HanaMesh Core",
     "description": "HanaMesh workspace, identity, usage and application-host composition.",
     "repoUrl": "https://github.com/yzsnstotz/hanamesh-core",
-    "defaultChecked": true
+    "defaultChecked": true,
+    "bundled": {
+      "package": "hanamesh-core",
+      "artifact": "hanamesh-core-0.2.0-rc.17.tgz",
+      "sha256": "9a0089cba96c289dff810a84b55b00d938ba585194bf82edf56ce0fdb30d0deb",
+      "overrides": {
+        "hanamesh-usage": {
+          "artifact": "hanamesh-usage-0.2.0-rc.5.tgz",
+          "sha256": "d0e66da926174e5bf8843a850601fdd39225bb69dd9e0da60ef67935ce2575b4"
+        },
+        "@hanamesh/dsh-app-host": {
+          "artifact": "hanamesh-dsh-app-host-0.1.0-rc.16.tgz",
+          "sha256": "2e890db4d1c4a96c362b140fe4cba02f7c5cb18ef4f00fe8b536735a266a3940"
+        }
+      },
+      "supportDependencies": {
+        "@hanamesh/lib-provision": {
+          "artifact": "hanamesh-lib-provision-0.1.0-rc.1.tgz",
+          "sha256": "386d57361ccc3c8578f54cad8137acc291dd72e01b3ff987e65dfaa716f2e0b0"
+        },
+        "zod": {
+          "artifact": "zod-4.5.4.tgz",
+          "sha256": "51f51d886af1428713bf52b4e795afa43e2b43956b8483c9a92590f4c5a7b296"
+        }
+      }
+    }
   },
   {
     "id": "dsh-plugin-tether",

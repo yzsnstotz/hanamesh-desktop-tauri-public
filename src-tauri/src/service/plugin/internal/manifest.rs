@@ -189,11 +189,11 @@ pub(super) fn remove_stale_plugin_entry(entry: &Path) -> std::io::Result<()> {
     std::fs::remove_file(entry)
 }
 
-/// 判断某依赖值是否为「本地目录链接」形式（`link:` / `file:`）。
+/// 判断某依赖值是否为本地来源形式（`link:` 目录 / `file:` 目录或归档）。
 ///
 /// 内置插件统一以 `link:<捆绑目录绝对路径>` 安装；`file:` 是协议切换前的历史遗留
 /// 同义形式。用于启动自愈：当捆绑目录已不存在（如 debug 下切换 git 分支、某内置
-/// 插件源码目录消失）时，只有 `link:`/`file:` 依赖才意味着「这是我们装的本地链接」，
+/// 插件源码目录或随包 tgz 消失）时，只有 `link:`/`file:` 依赖才意味着本地来源，
 /// 可以把悬空引用卸载；registry/git 引用（如 `dsh-tauri@0.2.0`、`github:x/y`）是用户
 /// 独立安装，绝不能误卸。路径值不做存在性判断，只判前缀。
 pub(super) fn is_local_link_dep(spec: &str) -> bool {
@@ -246,14 +246,34 @@ fn local_link_target_exists(spec: &str, profile: &Path) -> bool {
     }
     // pnpm 在 Windows 上可能写入 `\\?\` / `//?/` verbatim 前缀，先经 dunce 归一化，
     // 否则对同一目录的判存会因前缀不同而假阴性。
-    let normalized = trimmed.replace('/', std::path::MAIN_SEPARATOR_STR);
+    let normalized = normalize_local_spec_path(trimmed, cfg!(windows));
     let path = dunce::simplified(Path::new(&normalized)).to_path_buf();
     let resolved = if path.is_absolute() {
         path
     } else {
         profile.join(path)
     };
-    resolved.is_dir()
+    resolved.exists()
+}
+
+/// 把 `file:`/`link:` 前缀后的本地路径转成当前平台路径。
+///
+/// Windows 的绝对 file URL 是 `file:///C:/...`；去掉 scheme 后会剩下
+/// `///C:/...`，不能直接把斜杠替成反斜杠（那会变成无效的 UNC 路径
+/// `\\\C:\...`）。仅当三斜杠后确实是盘符时移除 URL 根前缀；双斜杠的 UNC
+/// 路径保持为 `\\server\share`。
+fn normalize_local_spec_path(raw: &str, windows: bool) -> String {
+    if !windows {
+        return raw.to_string();
+    }
+    let raw = raw
+        .strip_prefix("///")
+        .filter(|candidate| {
+            let bytes = candidate.as_bytes();
+            bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+        })
+        .unwrap_or(raw);
+    raw.replace('/', "\\")
 }
 
 /// 判断 pnpm 写入 profile 的依赖值与期望的 `link:` 捆绑路径是否一致。
@@ -486,6 +506,45 @@ mod tests {
             vec!["dsh-tauri-panel".to_string(), "dsh-tauri-pet".to_string()]
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn packaged_file_dependency_is_not_a_dangling_directory_link() {
+        let root =
+            std::env::temp_dir().join(format!("dsh-local-tarball-dep-{}", std::process::id()));
+        let profile = root.join("profile");
+        let archive = root.join("bundles/core.tgz");
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(&archive, b"archive").unwrap();
+        let manifest = serde_json::json!({
+            "dependencies": {
+                "hanamesh-core": format!("file://{}", archive.to_string_lossy())
+            }
+        });
+
+        assert!(collect_dangling_local_link_deps(&manifest, &HashSet::new(), &profile).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn local_file_url_paths_normalize_for_windows_and_posix() {
+        assert_eq!(
+            normalize_local_spec_path("///C:/Program Files/HanaMesh/core.tgz", true),
+            r"C:\Program Files\HanaMesh\core.tgz"
+        );
+        assert_eq!(
+            normalize_local_spec_path("C:/Program Files/HanaMesh/core.tgz", true),
+            r"C:\Program Files\HanaMesh\core.tgz"
+        );
+        assert_eq!(
+            normalize_local_spec_path("//server/share/core.tgz", true),
+            r"\\server\share\core.tgz"
+        );
+        assert_eq!(
+            normalize_local_spec_path("/private/tmp/core.tgz", false),
+            "/private/tmp/core.tgz"
+        );
     }
 
     #[test]

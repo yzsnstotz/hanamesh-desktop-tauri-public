@@ -264,6 +264,7 @@ mod tests {
             id: "dsh-session-context-menu".into(),
             spec: "github:baihejiangnan/dsh-session-context-menu".into(),
             package: Some("@baihejiangnan/dsh-session-context-menu".into()),
+            bundled: None,
             name: "DSH Session Context Menu".into(),
             description: String::new(),
             repo_url: String::new(),

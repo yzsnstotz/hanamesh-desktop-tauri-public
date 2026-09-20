@@ -330,6 +330,7 @@ mod tests {
             id: id.into(),
             spec: String::new(),
             package: package.map(String::from),
+            bundled: None,
             name: String::new(),
             description: String::new(),
             repo_url: String::new(),

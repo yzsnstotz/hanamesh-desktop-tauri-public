@@ -60,6 +60,7 @@ mod allowlist;
 mod artifact;
 mod diagnose;
 mod env;
+mod offline;
 mod pnpm;
 mod single;
 mod spec;
@@ -137,6 +138,10 @@ async fn install_with_cancel(
         presets.iter().map(|p| (p.id.as_str(), p)).collect();
 
     let mut specs = Vec::with_capacity(ids.len());
+    let mut offline_overrides = HashMap::new();
+    let mut offline_support_dependencies = HashMap::new();
+    let mut offline_direct_dependencies = HashMap::new();
+    let mut has_bundled_specs = false;
     let mut needs_git = false;
     for id in ids {
         let preset = preset_map
@@ -160,10 +165,18 @@ async fn install_with_cancel(
         // 对账的 `expected`（bundled_dep_spec）一致。macOS/Linux 是直接
         // `spawnSync`（无 shell），spec 作为单个 argv 传递、空格天然保留，
         // 引号只会被当作包名字符导致安装失败（见 [`shell_quote_spec`]）。
-        let raw = normalize_git_spec(&preset_spec_for_install(
-            preset,
-            bundled_dir_of(app_handle, preset),
-        )?);
+        let raw = if let Some(prepared) = offline::prepare_bundled_install(app_handle, preset)? {
+            has_bundled_specs = true;
+            offline_direct_dependencies.insert(preset.id.clone(), prepared.spec.clone());
+            offline_overrides.extend(prepared.overrides);
+            offline_support_dependencies.extend(prepared.support_dependencies);
+            prepared.spec
+        } else {
+            normalize_git_spec(&preset_spec_for_install(
+                preset,
+                bundled_dir_of(app_handle, preset),
+            )?)
+        };
         // 规范化后 `git+...` 前缀即 git 托管依赖：pnpm 安装时需要实际可用的 git
         // （见下方预检）；npm 包名（如 `dshmarket`）与 `link:` 本地依赖无需 git。
         if raw.starts_with("git+") {
@@ -211,6 +224,11 @@ async fn install_with_cancel(
     // 旧档案可能由早期版本创建，没有同步 Harness 的最小发布时间例外；补齐
     // 精确的已审查 zod 版本，避免 registry 元数据瞬时失败阻断插件安装（issue #222）。
     super::ensure_profile_pnpm_policy(app_handle)?;
+    // peer/runtime 支持包是 profile 根依赖，但不是可选插件，也不加入 bundles。
+    offline::write_support_dependencies(app_handle, &offline_support_dependencies)?;
+    // 离线插件闭包的传递依赖必须在 pnpm 解析主 tgz 之前固定到 profile 内的可信副本；
+    // 该映射持久保留，使后续 pnpm 操作也不会转向 registry。
+    offline::write_offline_overrides(app_handle, &offline_overrides)?;
     // 安装前停止运行中的服务，避免资源冲突。
     // 记录停服结果：停服失败意味着服务可能仍在运行、插件目录可能被写入，
     // 此时创建快照会捕获不一致状态，因此停服失败时跳过快照（不终止安装）。
@@ -255,7 +273,12 @@ async fn install_with_cancel(
     ];
     args.extend(specs.iter().map(|s| OsString::from(s.as_str())));
 
-    let cwd = config::get_dsh_install_path(app_handle);
+    // DSH 会在切换到 profile 之前，先把相对 `file:`/`link:` 参数按自身进程 cwd
+    // 锚定成绝对路径。随包闭包使用可随 profile 克隆的相对 spec，因此这类安装必须
+    // 从 profile 根目录调用 DSH；普通 registry/git 安装沿用 runtime cwd。
+    let runtime_cwd = config::get_dsh_install_path(app_handle);
+    let profile_cwd = profile_dir(app_handle);
+    let cwd = install_command_cwd(&runtime_cwd, &profile_cwd, has_bundled_specs);
     // 日志打印实际传给 dsh 的 spec（此前打印 id 会误导排查：安装用的是 spec）
     log::info!("Running dsh plugin install for {specs:?}");
 
@@ -268,7 +291,7 @@ async fn install_with_cancel(
         app_handle,
         &node,
         &args,
-        &cwd,
+        cwd,
         &envs,
         &window,
         "install",
@@ -383,6 +406,10 @@ async fn install_with_cancel(
         ));
     }
 
+    // DSH 会把传入的相对主 tgz 参数锚定为绝对路径后写进 package.json / lock importer。
+    // 安装完成且产物核验通过后规范回 profile 相对值，使 profile 可独立克隆或移动。
+    offline::finalize_bundled_specs(app_handle, &offline_direct_dependencies)?;
+
     // Windows 极简模式专项修复
     if ids.iter().any(|id| id == "dsh-win-terminal-inspector") {
         if let Err(e) = workflow::win_inspector::apply(app_handle) {
@@ -400,6 +427,14 @@ async fn install_with_cancel(
 
     log::info!("Preinstall plugins installed successfully: {ids:?}");
     Ok(())
+}
+
+fn install_command_cwd<'a>(runtime: &'a Path, profile: &'a Path, bundled: bool) -> &'a Path {
+    if bundled {
+        profile
+    } else {
+        runtime
+    }
 }
 
 async fn run_plugin_with_allow_build_retry(
@@ -537,6 +572,14 @@ pub(super) fn append_command_output(all_output: &mut String, captured: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_specs_are_anchored_from_profile_cwd() {
+        let runtime = Path::new("/app/runtime");
+        let profile = Path::new("/isolated/profiles/tauri");
+        assert_eq!(install_command_cwd(runtime, profile, true), profile);
+        assert_eq!(install_command_cwd(runtime, profile, false), runtime);
+    }
 
     #[test]
     fn command_output_retains_earlier_retry_diagnostics() {

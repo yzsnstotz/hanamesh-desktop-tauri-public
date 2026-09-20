@@ -122,6 +122,7 @@ mod tests {
             id: id.into(),
             spec: spec.into(),
             package: None,
+            bundled: None,
             name: String::new(),
             description: String::new(),
             repo_url: String::new(),

@@ -593,6 +593,14 @@ pub fn clone_with_root(profiles_root: &Path, source_id: &str, name: Option<&str>
 
     let dst_dir = profiles_root.join(&new_id);
     copy_dir_tree(&src_dir, &dst_dir)?;
+    // 克隆出的 node_modules 不能继续携带源档案的 pnpm store 绑定；否则下一次
+    // 插件操作会因新档案与旧 store 元数据不一致而报 ERR_PNPM_UNEXPECTED_STORE。
+    let modules_metadata = dst_dir.join("node_modules").join(".modules.yaml");
+    match fs::remove_file(&modules_metadata) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("PROFILE_CLONE_PNPM_METADATA_REMOVE: {error}")),
+    }
     rewrite_manifest_name(&dst_dir, &new_id)?;
 
     Ok(Profile {
@@ -1029,6 +1037,41 @@ mod clone_tests {
         let dst_nm = root.join(&profile.id).join("node_modules");
         assert!(dst_nm.is_dir(), "node_modules should be copied");
         assert!(!dst_nm.join(".modules.yaml").exists(), "carried .modules.yaml must be purged");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn clone_keeps_bundled_file_specs_self_contained() {
+        let tmp =
+            std::env::temp_dir().join(format!("dsh-clone-bundled-specs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("profiles");
+        scaffold_source(&root, "web");
+        let source = root.join("web");
+        std::fs::create_dir_all(source.join(".hanamesh-bundles")).unwrap();
+        std::fs::write(source.join(".hanamesh-bundles/core.tgz"), b"bundled core").unwrap();
+        std::fs::write(
+            source.join("package.json"),
+            r#"{"name":"dsh-profile-web","dependencies":{"hanamesh-core":"file:./.hanamesh-bundles/core.tgz"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("pnpm-workspace.yaml"),
+            "packages:\n  - .\noverrides:\n  hanamesh-core: file:./.hanamesh-bundles/core.tgz\n",
+        )
+        .unwrap();
+
+        let profile = clone_with_root(&root, "web", None).unwrap();
+        std::fs::remove_dir_all(&source).unwrap();
+        let clone = root.join(&profile.id);
+        assert!(clone.join(".hanamesh-bundles/core.tgz").is_file());
+        assert!(std::fs::read_to_string(clone.join("package.json"))
+            .unwrap()
+            .contains("file:./.hanamesh-bundles/core.tgz"));
+        assert!(std::fs::read_to_string(clone.join("pnpm-workspace.yaml"))
+            .unwrap()
+            .contains("file:./.hanamesh-bundles/core.tgz"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

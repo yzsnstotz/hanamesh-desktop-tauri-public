@@ -153,6 +153,14 @@ fn parse_plugins(profile: &Path, presets: &[PreinstallPluginInfo]) -> Vec<DshPlu
     let preset_map: HashMap<&str, &PreinstallPluginInfo> =
         presets.iter().map(|p| (p.id.as_str(), p)).collect();
 
+    // 随离线闭包写入根 dependencies 的 peer/runtime 支持包不是 DSH 插件：它们
+    // 不进入 bundles，也不应出现在插件管理 UI（例如 lib-provision、zod）。
+    let support_names: HashSet<&str> = presets
+        .iter()
+        .filter_map(|preset| preset.bundled.as_ref())
+        .flat_map(|bundle| bundle.support_dependencies.keys().map(String::as_str))
+        .collect();
+
     // 内置插件按真实依赖键（installed_name：package 优先否则 id）归集，
     // 与 `internal.rs::ensure` 的安装/自愈口径一致
     let internal_names: HashSet<String> = presets
@@ -174,6 +182,7 @@ fn parse_plugins(profile: &Path, presets: &[PreinstallPluginInfo]) -> Vec<DshPlu
 
     dep_ids
         .into_iter()
+        .filter(|id| !support_names.contains(id.as_str()))
         .filter_map(|id| {
             let preset = preset_map.get(id.as_str());
             let meta = read_plugin_meta(&plugin_dir(profile, id));
@@ -360,6 +369,7 @@ fn emit(app_handle: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::plugin::preset::{BundledArtifactInfo, BundledPluginInfo};
 
     /// 构造临时 profile：package.json + node_modules 下的插件包清单
     /// （tag 用于区分不同测试的临时目录，避免并行执行时互相清理）
@@ -408,6 +418,7 @@ mod tests {
             default_checked: false,
             win_only: false,
             package: None,
+            bundled: None,
             internal: false,
         }]
     }
@@ -444,6 +455,58 @@ mod tests {
         assert!(!rewind.recommended);
         assert_eq!(rewind.name, "@anionex/dsh-turn-rewind");
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parse_plugins_hides_bundled_support_dependencies() {
+        let dir = build_profile(
+            "support",
+            &[
+                (
+                    "hanamesh-core",
+                    r#"{"name":"hanamesh-core","version":"0.2.0-rc.16","dsh":{"bundle":{}}}"#,
+                ),
+                (
+                    "@hanamesh/lib-provision",
+                    r#"{"name":"@hanamesh/lib-provision","version":"0.1.0-rc.1"}"#,
+                ),
+                ("zod", r#"{"name":"zod","version":"4.5.4"}"#),
+            ],
+        );
+        let support = |artifact: &str| BundledArtifactInfo {
+            artifact: artifact.to_string(),
+            sha256: "a".repeat(64),
+        };
+        let presets = vec![PreinstallPluginInfo {
+            id: "hanamesh-core".into(),
+            spec: "hanamesh-core@0.2.0-rc.16".into(),
+            name: "HanaMesh Core".into(),
+            description: String::new(),
+            repo_url: String::new(),
+            recommended: false,
+            fix: false,
+            default_checked: true,
+            win_only: false,
+            package: None,
+            bundled: Some(BundledPluginInfo {
+                package: "hanamesh-core".into(),
+                artifact: "core.tgz".into(),
+                sha256: "b".repeat(64),
+                overrides: HashMap::new(),
+                support_dependencies: HashMap::from([
+                    ("@hanamesh/lib-provision".into(), support("lib.tgz")),
+                    ("zod".into(), support("zod.tgz")),
+                ]),
+            }),
+            internal: false,
+        }];
+
+        let plugins = parse_plugins(&dir, &presets);
+        assert_eq!(
+            plugins.iter().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(),
+            vec!["hanamesh-core"]
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -492,6 +555,7 @@ mod tests {
             default_checked: false,
             win_only: false,
             package: None,
+            bundled: None,
             internal: true,
         });
         let plugins = parse_plugins(&dir, &presets);
