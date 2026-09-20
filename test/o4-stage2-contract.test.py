@@ -9,15 +9,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class O4Stage2Contract(unittest.TestCase):
-    def test_rc2_identity_is_consistent(self):
-        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], "0.1.0-rc.2")
-        self.assertEqual(json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"], "0.1.0-rc.2")
-        self.assertIn('version = "0.1.0-rc.2"', (ROOT / "src-tauri/Cargo.toml").read_text())
+    def test_rc3_identity_is_consistent(self):
+        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], "0.1.0-rc.3")
+        self.assertEqual(json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"], "0.1.0-rc.3")
+        self.assertIn('version = "0.1.0-rc.3"', (ROOT / "src-tauri/Cargo.toml").read_text())
 
     def test_frozen_plugin_preset(self):
         presets = json.loads((ROOT / "src-tauri/resources/preset-plugins.json").read_text())
         by_id = {item["id"]: item for item in presets}
-        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.17")
+        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.18")
         self.assertTrue(by_id["hanamesh-core"]["defaultChecked"])
         self.assertEqual(by_id["dsh-plugin-tether"]["spec"], "dsh-plugin-tether@0.1.14")
         self.assertEqual(
@@ -32,16 +32,16 @@ class O4Stage2Contract(unittest.TestCase):
         bundle = core["bundled"]
         expected = {
             "hanamesh-core": (
-                "hanamesh-core-0.2.0-rc.17.tgz",
-                "9a0089cba96c289dff810a84b55b00d938ba585194bf82edf56ce0fdb30d0deb",
+                "hanamesh-core-0.2.0-rc.18.tgz",
+                "ba9055410792edaf05d8fb298f043b53354e0bb60b37934373c404ffc8a64fce",
             ),
             "hanamesh-usage": (
-                "hanamesh-usage-0.2.0-rc.5.tgz",
-                "d0e66da926174e5bf8843a850601fdd39225bb69dd9e0da60ef67935ce2575b4",
+                "hanamesh-usage-0.2.0-rc.6.tgz",
+                "c725f36da2f09bd363eea61405e3c05fae29ffb57af7ca4c174ce9ae1e0febef",
             ),
             "@hanamesh/dsh-app-host": (
-                "hanamesh-dsh-app-host-0.1.0-rc.16.tgz",
-                "2e890db4d1c4a96c362b140fe4cba02f7c5cb18ef4f00fe8b536735a266a3940",
+                "hanamesh-dsh-app-host-0.1.0-rc.17.tgz",
+                "008b5f729f4a0c677e0a2e0b760febdc9d14c2398cd8df04daa575813677cca9",
             ),
             "@hanamesh/lib-provision": (
                 "hanamesh-lib-provision-0.1.0-rc.1.tgz",
@@ -85,6 +85,32 @@ class O4Stage2Contract(unittest.TestCase):
         zod_pkg = package_json(expected["zod"][0])
         self.assertEqual(core_pkg["peerDependencies"]["zod"], zod_pkg["version"])
         self.assertEqual(usage_pkg["peerDependencies"]["zod"], zod_pkg["version"])
+
+    def test_environment_matrix_and_simulation_are_recorded(self):
+        acceptance = (ROOT / "docs/acceptance/O4.md").read_text()
+        for required in (
+            "## PLAT / ENV-SIM (rc.3)",
+            "macOS arm64（14+）",
+            "macOS x64（13+）",
+            "Windows 10/11 x64",
+            "Linux x64（glibc ≥ 2.31）",
+            "Linux arm64 / Windows arm64",
+            "ENV-SIM-01",
+            "ENV-SIM-02",
+            "ENV-SIM-03",
+            "ENV-SIM-04",
+        ):
+            self.assertIn(required, acceptance)
+        self.assertRegex(acceptance, r"\| macOS arm64（14\+） \| PASS \|")
+        for platform in (
+            "macOS x64（13+）",
+            "Windows 10/11 x64",
+            "Linux x64（glibc ≥ 2.31）",
+            "Linux arm64 / Windows arm64",
+        ):
+            self.assertIn(f"| {platform} | NOT_RUN | `ENV-MACHINES` |", acceptance)
+        for simulation in ("ENV-SIM-01", "ENV-SIM-02", "ENV-SIM-03", "ENV-SIM-04"):
+            self.assertRegex(acceptance, rf"\| {simulation} \|[^\n]+\| PASS(?: \([^\n]+\))? \|")
 
     def test_shell_overlay_and_market_registry_are_owned_by_shell(self):
         launch = (ROOT / "src-tauri/src/service/workflow/launch.rs").read_text()

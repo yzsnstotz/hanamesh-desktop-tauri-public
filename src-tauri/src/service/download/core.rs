@@ -4,11 +4,28 @@
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::future::Future;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::service::download::ProgressTracker;
 use tauri::Runtime;
+
+const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn download_deadline_error() -> String {
+    "DOWNLOAD_TIMEOUT: 下载连续 20 秒无进度，请检查网络或 HTTPS_PROXY 后重试".to_string()
+}
+
+async fn with_download_idle_timeout<F, T>(future: F, timeout: Duration) -> Result<T, String>
+where
+    F: Future<Output = T>,
+{
+    Ok(tokio::time::timeout(timeout, future)
+        .await
+        .map_err(|_| download_deadline_error())?)
+}
 
 /// 下载文件到内存
 ///
@@ -59,6 +76,7 @@ pub async fn download_file_from_sources<'a, R: Runtime>(
         }
         match download_with_retry(tracker, url).await {
             Ok(buffer) => return Ok(buffer),
+            Err(error) if error.starts_with("DOWNLOAD_TIMEOUT:") => return Err(error),
             Err(e) => last_err = e,
         }
     }
@@ -67,6 +85,137 @@ pub async fn download_file_from_sources<'a, R: Runtime>(
     } else {
         last_err
     })
+}
+
+fn required_install_space(expanded_bytes: u64) -> u64 {
+    expanded_bytes.saturating_mul(2)
+}
+
+fn ensure_install_space_available(available: u64, required: u64) -> Result<(), String> {
+    if available >= required {
+        Ok(())
+    } else {
+        Err(format!(
+            "DISK_SPACE_INSUFFICIENT: 安装至少需要 {required} bytes 可用空间，当前只有 {available} bytes"
+        ))
+    }
+}
+
+fn expanded_archive_size(name: &str, buffer: &[u8]) -> Result<u64, String> {
+    let pure_name = name.split('?').next().unwrap_or(name).to_lowercase();
+    if pure_name.ends_with(".tar.gz") || pure_name.ends_with(".tgz") {
+        let decoder = flate2::read::GzDecoder::new(Cursor::new(buffer));
+        let mut archive = tar::Archive::new(decoder);
+        return archive
+            .entries()
+            .map_err(|error| format!("INSTALL_ARCHIVE_INVALID: {error}"))?
+            .try_fold(0_u64, |total, entry| {
+                let entry = entry.map_err(|error| format!("INSTALL_ARCHIVE_INVALID: {error}"))?;
+                let size = entry
+                    .header()
+                    .size()
+                    .map_err(|error| format!("INSTALL_ARCHIVE_INVALID: {error}"))?;
+                Ok(total.saturating_add(size))
+            });
+    }
+    if pure_name.ends_with(".zip") {
+        let mut archive = zip::ZipArchive::new(Cursor::new(buffer))
+            .map_err(|error| format!("INSTALL_ARCHIVE_INVALID: {error}"))?;
+        let mut total = 0_u64;
+        for index in 0..archive.len() {
+            total = total.saturating_add(
+                archive
+                    .by_index(index)
+                    .map_err(|error| format!("INSTALL_ARCHIVE_INVALID: {error}"))?
+                    .size(),
+            );
+        }
+        return Ok(total);
+    }
+    Ok(buffer.len() as u64)
+}
+
+fn existing_volume_directory(path: &Path) -> &Path {
+    let mut current = if path.is_file() {
+        path.parent().unwrap_or(Path::new("."))
+    } else {
+        path
+    };
+    while !current.exists() {
+        current = current.parent().unwrap_or(Path::new("."));
+    }
+    current
+}
+
+#[cfg(unix)]
+fn available_space(path: &Path) -> Result<u64, String> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = existing_volume_directory(path);
+    let encoded = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| format!("DISK_SPACE_CHECK_FAILED: invalid path {}", path.display()))?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    let result = unsafe { libc::statvfs(encoded.as_ptr(), stats.as_mut_ptr()) };
+    if result != 0 {
+        return Err(format!(
+            "DISK_SPACE_CHECK_FAILED: {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    let stats = unsafe { stats.assume_init() };
+    Ok((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
+}
+
+#[cfg(windows)]
+fn available_space(path: &Path) -> Result<u64, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let path = existing_volume_directory(path);
+    let wide = path
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let mut available = 0_u64;
+    let result = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if result == 0 {
+        return Err(format!(
+            "DISK_SPACE_CHECK_FAILED: {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(available)
+}
+
+pub(crate) fn ensure_install_space_for_archive(
+    name: &str,
+    buffer: &[u8],
+    dest: &Path,
+) -> Result<(), String> {
+    let expanded = expanded_archive_size(name, buffer)?;
+    let required = required_install_space(expanded);
+    let available = available_space(dest)?;
+    ensure_install_space_available(available, required)?;
+    log::info!(
+        "INSTALL_SPACE_CHECK_PASSED: archive={} expanded={} required={} available={} destination={}",
+        name,
+        expanded,
+        required,
+        available,
+        dest.display()
+    );
+    Ok(())
 }
 
 /// 对单个 URL 执行断点续传重试，全部尝试失败返回中文可读错误。
@@ -133,6 +282,9 @@ async fn download_with_retry<'a, R: Runtime>(
                     MAX_DOWNLOAD_ATTEMPTS,
                     e
                 );
+                if e.starts_with("DOWNLOAD_TIMEOUT:") {
+                    return Err(e);
+                }
             }
         }
     }
@@ -180,10 +332,16 @@ async fn download_attempt<'a, R: Runtime>(
     if resume_from > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={resume_from}-"));
     }
-    let res = req.send().await.map_err(|e| {
-        log::error!("Download request failed: {}", e);
-        e.to_string()
-    })?;
+    let res = with_download_idle_timeout(req.send(), DOWNLOAD_IDLE_TIMEOUT)
+        .await?
+        .map_err(|e| {
+            log::error!("Download request failed: {}", e);
+            if e.is_timeout() {
+                download_deadline_error()
+            } else {
+                e.to_string()
+            }
+        })?;
     validate_download_url(res.url().as_str())?;
 
     // 416 属防御分支：理论上不会发生（断流说明还没收完，resume_from 必然
@@ -215,10 +373,18 @@ async fn download_attempt<'a, R: Runtime>(
     log::debug!("File size: {} bytes", total_size);
     let mut downloaded: u64 = 0;
     let mut stream = res.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let next = with_download_idle_timeout(stream.next(), DOWNLOAD_IDLE_TIMEOUT).await?;
+        let Some(chunk) = next else {
+            break;
+        };
         let chunk = chunk.map_err(|e| {
             log::error!("Download stream read error: {}", e);
-            e.to_string()
+            if e.is_timeout() {
+                download_deadline_error()
+            } else {
+                e.to_string()
+            }
         })?;
         buffer.extend_from_slice(&chunk);
         downloaded += chunk.len() as u64;
@@ -437,6 +603,7 @@ pub async fn ensure_extract<'a, R: Runtime>(
     dest: PathBuf,
 ) -> Result<(), String> {
     log::info!("Starting file extraction: {} -> {:?}", name, dest);
+    ensure_install_space_for_archive(&name, &buffer, &dest)?;
     use super::extractor::{extract_tgz, extract_zip};
     use super::utils::flatten_directory;
 
@@ -535,6 +702,8 @@ pub async fn ensure_extract_bundled_dsh<'a, R: Runtime>(
 ) -> Result<(), String> {
     use super::extractor::extract_tgz;
 
+    ensure_install_space_for_archive("hanamesh-dsh-runtime.tgz", &buffer, &dest)?;
+
     let parent = dest.parent().unwrap_or(Path::new("."));
     let leaf = dest
         .file_name()
@@ -620,6 +789,68 @@ mod tests {
             "https://ghfast.top/https://github.com/yzsnstotz/hanamesh-dsh-runtime/releases/download/runtime-0.1.5-alpha.1/deepseek-harness-pkg-windows.zip"
         )
         .is_ok());
+    }
+
+    #[test]
+    fn offline_failure_deadline_is_bounded_and_actionable() {
+        assert!(DOWNLOAD_IDLE_TIMEOUT <= Duration::from_secs(30));
+        let error = download_deadline_error();
+        assert!(error.contains("DOWNLOAD_TIMEOUT"));
+        assert!(error.contains("重试"));
+    }
+
+    #[tokio::test]
+    async fn offline_failure_returns_before_the_configured_deadline() {
+        let started = std::time::Instant::now();
+        let result = with_download_idle_timeout(
+            tokio::time::sleep(Duration::from_millis(100)),
+            Duration::from_millis(10),
+        )
+        .await;
+
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(result.unwrap_err().contains("DOWNLOAD_TIMEOUT"));
+    }
+
+    #[tokio::test]
+    async fn steady_progress_can_outlive_the_idle_timeout() {
+        let idle_timeout = Duration::from_millis(20);
+        let started = std::time::Instant::now();
+        for sequence in 0..4 {
+            let value = with_download_idle_timeout(
+                async {
+                    tokio::time::sleep(Duration::from_millis(12)).await;
+                    sequence
+                },
+                idle_timeout,
+            )
+            .await
+            .unwrap();
+            assert_eq!(value, sequence);
+        }
+        assert!(started.elapsed() > idle_timeout);
+    }
+
+    #[test]
+    fn disk_space_query_uses_parent_for_an_existing_target_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "hanamesh-disk-space-target-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("corrupt-cache.tgz");
+        std::fs::write(&target, b"corrupt").unwrap();
+        assert_eq!(existing_volume_directory(&target), dir.as_path());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn install_space_requires_twice_the_expanded_archive_size() {
+        assert_eq!(required_install_space(512), 1024);
+        assert!(ensure_install_space_available(1024, 1024).is_ok());
+        let error = ensure_install_space_available(1023, 1024).unwrap_err();
+        assert!(error.contains("DISK_SPACE_INSUFFICIENT"));
+        assert!(error.contains("1024"));
     }
 
     #[tokio::test]

@@ -50,11 +50,19 @@ case "$port" in
   *) printf 'O4_PORT_OUT_OF_RANGE: %s is not in 345xx\n' "$port" >&2; exit 64 ;;
 esac
 
-offline_env=()
+proxy_env=()
+[ -z "${HTTP_PROXY:-}" ] || proxy_env+=("HTTP_PROXY=$HTTP_PROXY")
+[ -z "${HTTPS_PROXY:-}" ] || proxy_env+=("HTTPS_PROXY=$HTTPS_PROXY")
+[ -z "${ALL_PROXY:-}" ] || proxy_env+=("ALL_PROXY=$ALL_PROXY")
+[ -z "${NO_PROXY:-}" ] || proxy_env+=("NO_PROXY=$NO_PROXY")
+[ -z "${http_proxy:-}" ] || proxy_env+=("http_proxy=$http_proxy")
+[ -z "${https_proxy:-}" ] || proxy_env+=("https_proxy=$https_proxy")
+[ -z "${all_proxy:-}" ] || proxy_env+=("all_proxy=$all_proxy")
+[ -z "${no_proxy:-}" ] || proxy_env+=("no_proxy=$no_proxy")
 if [ "${O4_OFFLINE:-0}" = "1" ]; then
   # Deterministic acceptance-only offline mode: loopback port 9 has no proxy
   # listener, while NO_PROXY keeps the app's own local Harness traffic local.
-  offline_env+=(
+  proxy_env=(
     "HTTP_PROXY=http://127.0.0.1:9"
     "HTTPS_PROXY=http://127.0.0.1:9"
     "ALL_PROXY=http://127.0.0.1:9"
@@ -80,5 +88,5 @@ exec env -i \
   USER="${USER:-}" \
   LOGNAME="${LOGNAME:-${USER:-}}" \
   SHELL="${SHELL:-/bin/zsh}" \
-  ${offline_env[@]+"${offline_env[@]}"} \
+  ${proxy_env[@]+"${proxy_env[@]}"} \
   "$app_binary" "$@"

@@ -40,6 +40,15 @@ case "$cache_path" in
   *) printf 'unexpected cache path: %s\n' "$cache_path" >&2; exit 1 ;;
 esac
 
+proxy_capture="$tmp_root/proxy-env.txt"
+proxy_work="$tmp_root/用户 路径"
+HTTPS_PROXY=https://proxy.example.test:8443 \
+O4_APP_BINARY="$fake_app" \
+  "$repo_root/scripts/o4/launch.sh" built "$proxy_work" -- "$proxy_capture"
+grep -Fx "HOME=$proxy_work/home" "$proxy_capture"
+grep -Fx "DSH_HOME=$proxy_work/home/hanamesh-home" "$proxy_capture"
+grep -Fx 'HTTPS_PROXY=https://proxy.example.test:8443' "$proxy_capture"
+
 mkdir -p "$tmp_root/a/sub" "$tmp_root/b"
 printf 'one\n' >"$tmp_root/a/sub/file"
 snapshot="$tmp_root/snapshot.txt"

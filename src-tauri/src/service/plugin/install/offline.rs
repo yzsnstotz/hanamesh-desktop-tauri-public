@@ -91,6 +91,20 @@ pub(super) fn materialize_verified_artifact(
             target.display(),
         )
     })?;
+    let buffer = std::fs::read(source).map_err(|error| {
+        format!(
+            "BUNDLED_PLUGIN_READ_FAILED: cannot read {}: {error}",
+            source.display(),
+        )
+    })?;
+    crate::service::download::ensure_install_space_for_archive(
+        source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("bundle.tgz"),
+        &buffer,
+        target,
+    )?;
     std::fs::create_dir_all(parent).map_err(|error| {
         format!(
             "BUNDLED_PLUGIN_TARGET_CREATE_FAILED: {}: {error}",
@@ -731,6 +745,23 @@ mod tests {
     use crate::service::plugin::preset::{BundledArtifactInfo, BundledPluginInfo};
     use std::collections::HashMap;
 
+    fn write_test_tgz(path: &Path, contents: &[u8]) -> String {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(path).unwrap();
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut archive = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, "package/fixture.txt", contents)
+            .unwrap();
+        archive.into_inner().unwrap().finish().unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
     #[test]
     fn bundled_tarball_spec_is_profile_relative() {
         assert_eq!(
@@ -793,16 +824,15 @@ mod tests {
         ));
         let source = dir.join("resources/core.tgz");
         let target = dir.join("profile/.hanamesh-bundles/core.tgz");
-        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
-        std::fs::write(&source, b"trusted artifact").unwrap();
-        let digest = "29dcd450ef0324ad1a5a65092c7c36a05d064b549c08d32b5583675e78cea936";
+        let digest = write_test_tgz(&source, b"trusted artifact");
+        let expected = std::fs::read(&source).unwrap();
 
-        materialize_verified_artifact(&source, &target, digest).unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"trusted artifact");
+        materialize_verified_artifact(&source, &target, &digest).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), expected);
 
         std::fs::write(&target, b"corrupt stale bytes").unwrap();
-        materialize_verified_artifact(&source, &target, digest).unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"trusted artifact");
+        materialize_verified_artifact(&source, &target, &digest).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), expected);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -816,18 +846,17 @@ mod tests {
         let artifacts = resources.join("first-party-plugins");
         let profile = dir.join("profile");
         std::fs::create_dir_all(&artifacts).unwrap();
-        std::fs::write(artifacts.join("core.tgz"), b"trusted artifact").unwrap();
-        std::fs::write(artifacts.join("usage.tgz"), b"trusted artifact").unwrap();
-        let digest = "29dcd450ef0324ad1a5a65092c7c36a05d064b549c08d32b5583675e78cea936";
+        let digest = write_test_tgz(&artifacts.join("core.tgz"), b"trusted artifact");
+        write_test_tgz(&artifacts.join("usage.tgz"), b"trusted artifact");
         let bundle = BundledPluginInfo {
             package: "hanamesh-core".to_string(),
             artifact: "core.tgz".to_string(),
-            sha256: digest.to_string(),
+            sha256: digest.clone(),
             overrides: HashMap::from([(
                 "hanamesh-usage".to_string(),
                 BundledArtifactInfo {
                     artifact: "usage.tgz".to_string(),
-                    sha256: digest.to_string(),
+                    sha256: digest,
                 },
             )]),
             support_dependencies: HashMap::new(),

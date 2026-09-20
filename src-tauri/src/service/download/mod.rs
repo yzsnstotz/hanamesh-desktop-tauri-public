@@ -12,7 +12,7 @@ pub use core::{
 };
 pub use github::{is_preview_tag, parse_version_from_tag, LatestDshPkg};
 // 供核心面板切换版本时使用（跨模块内部接口，不进公共 API）
-pub(crate) use core::{remove_dir_with_retry, rename_with_retry};
+pub(crate) use core::{ensure_install_space_for_archive, remove_dir_with_retry, rename_with_retry};
 #[cfg(windows)]
 pub use installable::Git;
 pub use installable::{Dsh, InstallKind, Installable, Nodejs, Pnpm};

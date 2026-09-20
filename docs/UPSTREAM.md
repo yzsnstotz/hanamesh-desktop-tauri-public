@@ -16,11 +16,14 @@ Any future upstream rebase must review `LICENSE.details`, rerun the contract tes
 
 ## Stage 2 retained fork surface
 
-The `0.1.0-rc.2` candidate adds only HanaMesh-owned shell seams on top of the
+The `0.1.0-rc.3` candidate adds only HanaMesh-owned shell seams on top of the
 same upstream base: bundled pinned runtime staging, a shell-generated app-host
 overlay, preset plugin metadata, the strict `hanamesh://bound` ingress, and a
-single iframe refresh bridge. The generated runtime archives are ignored from
-Git and are reproduced from the checked-in lock file with SHA-256 verification.
+single iframe refresh bridge. It refreshes the offline first-party closure to
+core rc.18, usage rc.6, app-host rc.17, lib-provision rc.1, and Zod 4.5.4, and
+adds bounded download failures, proxy passthrough, and pre-install disk checks.
+The generated runtime archives are ignored from Git and are reproduced from the
+checked-in lock file with SHA-256 verification.
 
 The release app is approximately 314 MiB on macOS because it carries Node,
 the pinned HanaMesh DSH runtime, and pnpm. No upstream update/release endpoint

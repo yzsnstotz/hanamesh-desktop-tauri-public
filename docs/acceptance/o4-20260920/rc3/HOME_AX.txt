@@ -1,0 +1,16 @@
+Captured: 2026-09-20T22:01+09:00
+Source: REAL_TAURI accessibility tree
+App: /private/tmp/hm-o4-rc3-cargo-target/release/bundle/macos/HanaMesh.app
+Launch: O4_OFFLINE=1 scripts/o4/launch.sh built "/private/tmp/hm O4 rc3 用户路径 final"
+
+HTML content Description: Open DeepSeek Harness, URL: 127.0.0.1:34580
+button Open sidebar
+button New session
+button Add workspace
+button Search sessions
+button 应用库
+button 打开 HanaMesh 设置, Help: HanaMesh
+text Into the Unknown Preview
+pop up button Choose workspace
+pop up button Standard mode
+text entry area Choose workspace
