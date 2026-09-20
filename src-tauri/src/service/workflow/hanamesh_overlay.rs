@@ -230,15 +230,21 @@ fn sync_profile_registry(profile: &Path, settings: &LibrarySettings) -> Result<(
 fn render_dsh_bridge(dsh: &Path) -> Result<String, String> {
     let target = serde_json::to_string(&dsh.to_string_lossy().as_ref())
         .map_err(|error| format!("HANAMESH_DSH_BRIDGE_SERIALIZE_FAILED: {error}"))?;
+    // DSH's `bin.js` only runs its CLI under `import.meta.main`; importing it from this
+    // bridge never satisfies that, so `dsh plugin add` would exit 0 without doing anything
+    // (rc.3 regression: app-host then failed with ENOENT reading the never-installed
+    // package). Run the pinned entry as a child of the bundled Node instead and relay
+    // its exit status.
     Ok(format!(
         "import {{ delimiter, dirname }} from \"node:path\";\n\
-         import {{ pathToFileURL }} from \"node:url\";\n\
+         import {{ spawnSync }} from \"node:child_process\";\n\
          const target = {target};\n\
          const nodeDir = dirname(process.execPath);\n\
          const inherited = process.env.PATH ?? \"\";\n\
-         process.env.PATH = inherited ? `${{nodeDir}}${{delimiter}}${{inherited}}` : nodeDir;\n\
-         process.argv[1] = target;\n\
-         await import(pathToFileURL(target).href);\n"
+         const PATH = inherited ? `${{nodeDir}}${{delimiter}}${{inherited}}` : nodeDir;\n\
+         const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {{ stdio: \"inherit\", env: {{ ...process.env, PATH }} }});\n\
+         if (result.error) {{ console.error(String(result.error)); process.exit(1); }}\n\
+         process.exit(result.status ?? 1);\n"
     ))
 }
 
@@ -534,7 +540,8 @@ hanamesh:
         let bridge = render_dsh_bridge(Path::new("C:\\Hana Mesh 用户\\dsh.mjs")).unwrap();
         assert!(bridge.contains("dirname(process.execPath)"));
         assert!(bridge.contains("${nodeDir}${delimiter}${inherited}"));
-        assert!(bridge.contains("process.argv[1] = target"));
+        assert!(bridge.contains("spawnSync(process.execPath, [target, ...process.argv.slice(2)]"));
+        assert!(bridge.contains("process.exit(result.status ?? 1)"));
         assert!(bridge.contains(r#"C:\\Hana Mesh 用户\\dsh.mjs"#));
     }
 

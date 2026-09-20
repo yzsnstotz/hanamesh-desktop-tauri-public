@@ -10,9 +10,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class O4Stage2Contract(unittest.TestCase):
     def test_rc3_identity_is_consistent(self):
-        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], "0.1.0-rc.3")
-        self.assertEqual(json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"], "0.1.0-rc.3")
-        self.assertIn('version = "0.1.0-rc.3"', (ROOT / "src-tauri/Cargo.toml").read_text())
+        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], "0.1.0-rc.4")
+        self.assertEqual(json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"], "0.1.0-rc.4")
+        self.assertIn('version = "0.1.0-rc.4"', (ROOT / "src-tauri/Cargo.toml").read_text())
 
     def test_frozen_plugin_preset(self):
         presets = json.loads((ROOT / "src-tauri/resources/preset-plugins.json").read_text())
@@ -134,7 +134,7 @@ class O4Stage2Contract(unittest.TestCase):
         self.assertIn('get("library")', overlay)
         self.assertIn('get("registry")', overlay)
         self.assertIn('get("allowPrerelease")', overlay)
-        self.assertIn("pathToFileURL", overlay)
+        self.assertIn("spawnSync(process.execPath, [target, ...process.argv.slice(2)]", overlay)
         self.assertIn("${nodeDir}${delimiter}${inherited}", overlay)
         self.assertIn("replace_file_atomically", overlay)
         self.assertIn("incomplete managed block", overlay)
