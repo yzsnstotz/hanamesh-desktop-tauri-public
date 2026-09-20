@@ -4,6 +4,7 @@
 //! 版本，避免配置损坏阻断核心管理。
 
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
@@ -12,6 +13,29 @@ const FILE_NAME: &str = "hanamesh-runtime.lock.json";
 #[derive(Debug, Default, Deserialize)]
 struct RuntimeLock {
     dsh: Option<RuntimeDsh>,
+    node: Option<RuntimeNode>,
+    pnpm: Option<RuntimePnpm>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RuntimeNode {
+    artifacts: HashMap<String, RuntimeArtifact>,
+    #[serde(rename = "baseUrl")]
+    base_url: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RuntimeArtifact {
+    file: Option<String>,
+    sha256: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RuntimePnpm {
+    file: Option<String>,
+    sha256: Option<String>,
+    #[serde(rename = "downloadUrl")]
+    download_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -34,6 +58,41 @@ pub struct PinnedDshRuntime {
     pub artifact: String,
     pub sha256: String,
     pub download_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedRuntimeAsset {
+    pub file: String,
+    pub sha256: String,
+    pub download_url: String,
+}
+
+fn valid_asset(file: String, sha256: String, download_url: String) -> Option<PinnedRuntimeAsset> {
+    (!file.is_empty()
+        && sha256.len() == 64
+        && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && download_url.starts_with("https://"))
+    .then_some(PinnedRuntimeAsset {
+        file,
+        sha256,
+        download_url,
+    })
+}
+
+fn platform_key() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("darwin-arm64"),
+        ("macos", "x86_64") => Some("darwin-x64"),
+        ("linux", "x86_64") => Some("linux-x64"),
+        ("linux", "aarch64") => Some("linux-arm64"),
+        ("windows", "x86_64") => Some("windows-x64"),
+        _ => None,
+    }
+}
+
+fn read_lock(app_handle: &AppHandle) -> Option<RuntimeLock> {
+    let path = manifest_path(app_handle)?;
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 /// 解析推荐版本清单内容。
@@ -112,6 +171,43 @@ pub fn pinned_dsh_runtime(app_handle: &AppHandle) -> Option<PinnedDshRuntime> {
     let path = manifest_path(app_handle)?;
     let content = std::fs::read_to_string(&path).ok()?;
     parse_pinned_dsh(&content)
+}
+
+pub fn pinned_node_asset(app_handle: &AppHandle) -> Option<PinnedRuntimeAsset> {
+    let node = read_lock(app_handle)?.node?;
+    let artifact = node.artifacts.get(platform_key()?)?;
+    let file = artifact.file.clone()?;
+    valid_asset(
+        file.clone(),
+        artifact.sha256.clone()?,
+        format!("{}{}", node.base_url?, file),
+    )
+}
+
+pub fn pinned_pnpm_asset(app_handle: &AppHandle) -> Option<PinnedRuntimeAsset> {
+    let pnpm = read_lock(app_handle)?.pnpm?;
+    valid_asset(pnpm.file?, pnpm.sha256?, pnpm.download_url?)
+}
+
+pub fn bundled_runtime_path(app_handle: &AppHandle, file: &str) -> Option<PathBuf> {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("bundled-runtime")
+        .join(file);
+    let mut candidates = Vec::new();
+    if cfg!(debug_assertions) {
+        candidates.push(source.clone());
+    }
+    if let Ok(root) = app_handle.path().resource_dir() {
+        candidates.extend([
+            root.join("bundled-runtime").join(file),
+            root.join("resources").join("bundled-runtime").join(file),
+        ]);
+    }
+    if !cfg!(debug_assertions) {
+        candidates.push(source);
+    }
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 /// 判断版本是否高于推荐版本；任一版本无法解析时返回 false。

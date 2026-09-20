@@ -16,6 +16,7 @@ const EXPECTED_LABELS = [
   'dsh-tauri: navigation (new session, add workspace)',
   'dsh-tauri: zoom shortcuts (ctrl/cmd +/-/0)',
   'dsh-tauri: sidebar tweaks (hide collapse toggle, center brand)',
+  'dsh-tauri: hanamesh bound refresh',
 ]
 
 /** 假 MutationObserver：只保证 controller.observe 可用。 */
@@ -172,8 +173,8 @@ describe('apply', () => {
     expect(env.labels).toEqual(EXPECTED_LABELS)
     expect(env.styles).toHaveLength(1)
     expect(env.sent.filter(message => message.type === 'dsh://plugin-error')).toEqual([])
-    // 侧边栏桥 + 导航命令各挂一个父窗口消息监听；缩放快捷键挂一个 document 捕获监听。
-    expect(env.windowListeners()).toBe(2)
+    // 侧边栏桥 + 导航命令 + HanaMesh 回调各挂一个父窗口消息监听。
+    expect(env.windowListeners()).toBe(3)
     expect(env.documentListeners()).toBe(1)
 
     for (const dispose of disposers.splice(0))

@@ -935,13 +935,17 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::bridge::get_pet_asset,
         crate::bridge::list_preset_pets,
         crate::desktop::pet_mouse::start_pet_mouse_stream,
+        crate::desktop::deep_link::take_hanamesh_bound_pending,
     ]
 }
 
 // configure tauri builder
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::default()
+        // 必须早于 single-instance：Windows/Linux 二次进程参数由后者转交给 deep-link。
+        .plugin(tauri_plugin_deep_link::init())
         .manage(crate::desktop::pet_mouse::PetMouseStreamState::default())
+        .manage(crate::desktop::deep_link::DeepLinkState::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
             // 首装检测必须最先执行：窗口几何恢复/退出保存等任何 store 写入都会
@@ -949,6 +953,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             // config::detect_first_install 的时序说明）。
             crate::config::detect_first_install(&app_handle);
             build_main_window(&app_handle)?;
+            crate::desktop::deep_link::init(&app_handle);
             #[cfg(target_os = "macos")]
             install_macos_menu(&app_handle)?;
             tray(&app_handle)?;

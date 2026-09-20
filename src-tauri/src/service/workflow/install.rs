@@ -57,7 +57,9 @@ pub async fn install(
     ];
     // DSH 下载地址与摘要只接受当前应用内置锁文件给出的同一条固定记录。
     let dsh_missing = !download::Dsh.check_installed(app_handle);
-    if dsh_missing && dsh_release.is_none() {
+    let bundled_dsh = config::pinned_dsh_runtime(app_handle)
+        .and_then(|asset| config::bundled_runtime_path(app_handle, &asset.artifact));
+    if dsh_missing && dsh_release.is_none() && bundled_dsh.is_none() {
         return Err(
             "HANAMESH_RUNTIME_LOCK_INVALID: pinned DSH download metadata is required".to_string(),
         );
@@ -93,8 +95,29 @@ pub async fn install(
                 task.title()
             ),
         );
+        let pinned = match kind {
+            download::InstallKind::Node => config::pinned_node_asset(app_handle),
+            download::InstallKind::Pnpm => config::pinned_pnpm_asset(app_handle),
+            download::InstallKind::Dsh => {
+                config::pinned_dsh_runtime(app_handle).map(|asset| config::PinnedRuntimeAsset {
+                    file: asset.artifact,
+                    sha256: asset.sha256,
+                    download_url: asset.download_url,
+                })
+            }
+            #[cfg(windows)]
+            download::InstallKind::Git => None,
+            #[cfg(not(windows))]
+            download::InstallKind::Git => None,
+        };
+        let bundled = pinned.as_ref().and_then(|asset| {
+            config::bundled_runtime_path(app_handle, &asset.file).map(|path| (path, asset))
+        });
+
         // DSH 只使用锁文件中的固定资产 URL；其余任务使用各自固定源。
-        let (urls, name) = if kind == download::InstallKind::Dsh {
+        let (urls, name) = if let Some((_, asset)) = &bundled {
+            (Vec::new(), asset.file.clone())
+        } else if kind == download::InstallKind::Dsh {
             let primary = dsh_release
                 .as_ref()
                 .map(|info| info.asset_url.clone())
@@ -115,22 +138,45 @@ pub async fn install(
         // 不再让进程崩溃）。
         log::debug!("Download URL: {}", urls.join(" -> "));
         log::debug!("File name: {}", name);
-        let buffer = download::download_file_from_sources(&tracker, urls).await?;
+        let buffer = if let Some((path, _)) = &bundled {
+            log::info!("Using bundled runtime asset: {}", path.display());
+            std::fs::read(path).map_err(|error| format!("BUNDLED_RUNTIME_READ_FAILED: {error}"))?
+        } else {
+            let bundled_required = matches!(
+                kind,
+                download::InstallKind::Node
+                    | download::InstallKind::Dsh
+                    | download::InstallKind::Pnpm
+            );
+            if bundled_required
+                && (!cfg!(debug_assertions) || std::env::var("O4_OFFLINE").as_deref() == Ok("1"))
+            {
+                return Err(format!("BUNDLED_RUNTIME_MISSING: {name}"));
+            }
+            download::download_file_from_sources(&tracker, urls).await?
+        };
         log::info!("Download completed, file size: {} bytes", buffer.len());
         let expected_digest = match kind {
-            download::InstallKind::Node => {
-                download::fetch_node_sha256(task.get_download_url()?.as_str()).await?
-            }
+            download::InstallKind::Node => pinned
+                .as_ref()
+                .map(|asset| asset.sha256.clone())
+                .ok_or_else(|| {
+                    "HANAMESH_RUNTIME_LOCK_INVALID: pinned Node asset is required".to_string()
+                })?,
             download::InstallKind::Dsh => {
                 // 元数据已在安装任务开始前获取，确保下载地址与摘要来自同一 release。
                 dsh_release
                     .as_ref()
                     .and_then(|info| info.digest.clone())
+                    .or_else(|| pinned.as_ref().map(|asset| asset.sha256.clone()))
                     .ok_or_else(|| {
                         "DSH_INTEGRITY_UNAVAILABLE: trusted release digest is required".to_string()
                     })?
             }
-            download::InstallKind::Pnpm => config::PNPM_SHA256.to_string(),
+            download::InstallKind::Pnpm => pinned
+                .as_ref()
+                .map(|asset| asset.sha256.clone())
+                .unwrap_or_else(|| config::PNPM_SHA256.to_string()),
             #[cfg(windows)]
             download::InstallKind::Git => config::get_mingit_sha256()?.to_string(),
             #[cfg(not(windows))]
@@ -151,7 +197,11 @@ pub async fn install(
         );
         let dest = task.get_install_path(app_handle);
         log::debug!("Installation path: {:?}", dest);
-        download::ensure_extract(&tracker, name, buffer, dest).await?;
+        if kind == download::InstallKind::Dsh && bundled.is_some() {
+            download::ensure_extract_bundled_dsh(&tracker, buffer, dest).await?;
+        } else {
+            download::ensure_extract(&tracker, name, buffer, dest).await?;
+        }
         log::info!("Extraction completed");
         tracker.end_phase();
 

@@ -80,5 +80,5 @@ exec env -i \
   USER="${USER:-}" \
   LOGNAME="${LOGNAME:-${USER:-}}" \
   SHELL="${SHELL:-/bin/zsh}" \
-  "${offline_env[@]}" \
+  ${offline_env[@]+"${offline_env[@]}"} \
   "$app_binary" "$@"

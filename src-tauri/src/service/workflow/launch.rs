@@ -510,6 +510,10 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
     envs.insert("DSH_TELEMETRY_DISABLED".to_string(), "1".to_string());
     envs.insert("NO_COLOR".to_string(), "1".to_string());
     envs.insert("DSH_WEB_PORT".to_string(), setting.port.to_string());
+    envs.insert(
+        "DSHM_REGISTRY_URL".to_string(),
+        "https://market.hanamesh.com/plugins.json".to_string(),
+    );
     // 把服务实际使用的 node 路径显式交给子进程（pnpm/dsh shim 的 DSH_NODE
     // 优先）：市场（dsh-market）等子进程经 PATH 解析 node 可能与桌面端预检
     // 不一致（相对 PATH 条目 / junction / 子进程 PATH 布局差异），导致 pnpm
@@ -614,6 +618,12 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
     // node 会让 dsh 派生的子进程各自新建可见控制台窗口（频繁闪烁 cmd 黑窗），
     // 因此 Windows 上改用“隐藏控制台”方式启动，见 win_spawn 模块。
     let active_profile = crate::service::profile::active_profile(&app_handle);
+    let shell_patch_path = super::hanamesh_overlay::write_if_installed(
+        &app_handle,
+        &active_profile,
+        &node_abs,
+        &dsh_binary_path,
+    )?;
     let spawn_result: SpawnResult = {
         #[cfg(windows)]
         {
@@ -630,6 +640,10 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
                 OsString::from("--port"),
                 OsString::from(setting.port.to_string()),
             ];
+            if let Some(path) = &shell_patch_path {
+                args.insert(3, path.as_os_str().to_os_string());
+                args.insert(3, OsString::from("--patch"));
+            }
             if no_open {
                 args.push(OsString::from("--no-open"));
             }
@@ -740,9 +754,11 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
             let mut cmd = Command::new(&node_binary_path);
             cmd.arg(&dsh_binary_path)
                 .arg("--profile")
-                .arg(active_profile.as_str())
-                .arg("--port")
-                .arg(&setting.port.to_string());
+                .arg(active_profile.as_str());
+            if let Some(path) = &shell_patch_path {
+                cmd.arg("--patch").arg(path);
+            }
+            cmd.arg("--port").arg(&setting.port.to_string());
             if no_open {
                 cmd.arg("--no-open");
             }
@@ -786,9 +802,11 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
                                         cmd = Command::new(&node_binary_path);
                                         cmd.arg(&dsh_binary_path)
                                             .arg("--profile")
-                                            .arg(active_profile.as_str())
-                                            .arg("--port")
-                                            .arg(setting.port.to_string());
+                                            .arg(active_profile.as_str());
+                                        if let Some(path) = &shell_patch_path {
+                                            cmd.arg("--patch").arg(path);
+                                        }
+                                        cmd.arg("--port").arg(setting.port.to_string());
                                         if no_open {
                                             cmd.arg("--no-open");
                                         }

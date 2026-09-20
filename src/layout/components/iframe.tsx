@@ -1,5 +1,6 @@
 /* eslint-disable react/dom-no-unsafe-iframe-sandbox */
 import type { CSSProperties, RefObject } from 'react'
+import { useEffect } from 'react'
 import { CircleExclamation } from '@gravity-ui/icons'
 import { useEventListener } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
@@ -82,6 +83,21 @@ export function Iframe({ iframeRef }: IframeProps) {
     'dsh-notification-clicked',
     event => handleNotificationClicked(event.payload),
   )
+
+  // OAuth/绑定回跳只触发 iframe 内同源 refresh；壳不解析业务字段。
+  useListen('hanamesh-bound', () => {
+    post({ type: 'hanamesh://bound-refresh' })
+  })
+
+  // 冷启动时事件可能先于 React 监听器；原子消费 pending 兜住该竞态。
+  useEffect(() => {
+    void invoke<boolean>('take_hanamesh_bound_pending')
+      .then((pending) => {
+        if (pending)
+          post({ type: 'hanamesh://bound-refresh' })
+      })
+      .catch(error => console.error('[hanamesh-bound] pending check failed:', error))
+  }, [post])
 
   // iframe → 宿主：iframe 自身的桥共用一个监听器，按 `data.type` 分发
   useIframeMessage<IframeBridgeMessage>(iframeRef, (data) => {

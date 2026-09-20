@@ -20,8 +20,12 @@
         "sha256": "527f0578d9812e7dfa225121bda0b1546a6a0e4b5f556295fc8299c272de5fbf"
       },
       "linux-x64": {
-        "file": "node-v24.13.1-linux-x64.tar.xz",
-        "sha256": "30215f90ea3cd04dfbc06e762c021393fa173a1d392974298bbc871a8e461089"
+        "file": "node-v24.13.1-linux-x64.tar.gz",
+        "sha256": "7ad28fb172a9ab0593f86c1a39e5c268d0d8fc3d6cb0167f455b5655a7a6e2fd"
+      },
+      "linux-arm64": {
+        "file": "node-v24.13.1-linux-arm64.tar.gz",
+        "sha256": "4873459d7c9b28feaa1f0fade9bb9c81cb702670991ff80a51d805325c5e3456"
       },
       "windows-x64": {
         "file": "node-v24.13.1-win-x64.zip",
@@ -29,6 +33,12 @@
       }
     },
     "baseUrl": "https://nodejs.org/dist/v24.13.1/"
+  },
+  "pnpm": {
+    "version": "11.7.0",
+    "file": "pnpm-11.7.0.tgz",
+    "sha256": "deafa7ec98a1218b6a047289b92fbe2395c1e22d3495bb711653013218ee15ee",
+    "downloadUrl": "https://registry.npmjs.org/pnpm/-/pnpm-11.7.0.tgz"
   },
   "updater": {
     "enabled": false,

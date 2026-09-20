@@ -1,5 +1,6 @@
 /* eslint-disable react/no-unnecessary-use-prefix */
 import type { RefObject } from 'react'
+import { useCallback } from 'react'
 import { getIframeOrigin } from '@/utils/iframe'
 
 /** 宿主 → iframe 消息的协议标识（与 `src-tauri/src/desktop/nav.rs` 的 `data.source !== 'dsh-desktop'` 校验一致）。 */
@@ -26,10 +27,10 @@ export interface IframeOutboundMessage {
 export function useIframePost(
   iframeRef: RefObject<HTMLIFrameElement | null>,
 ): (message: IframeOutboundMessage) => void {
-  return function post(message: IframeOutboundMessage) {
+  return useCallback(function post(message: IframeOutboundMessage) {
     const origin = getIframeOrigin(iframeRef)
     if (!origin)
       return
     iframeRef.current?.contentWindow?.postMessage({ source: IFRAME_HOST_SOURCE, ...message }, origin)
-  }
+  }, [iframeRef])
 }

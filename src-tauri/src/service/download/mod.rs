@@ -7,7 +7,8 @@ mod utils;
 
 // 导出公共接口
 pub use core::{
-    download_file, download_file_from_sources, ensure_extract, fetch_node_sha256, verify_sha256,
+    download_file, download_file_from_sources, ensure_extract, ensure_extract_bundled_dsh,
+    verify_sha256,
 };
 pub use github::{is_preview_tag, parse_version_from_tag, LatestDshPkg};
 // 供核心面板切换版本时使用（跨模块内部接口，不进公共 API）

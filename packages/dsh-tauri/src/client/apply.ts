@@ -12,6 +12,7 @@
  */
 import type { ClientContext } from './types'
 import { navigationFeature } from './register/navigation'
+import { hanameshBoundFeature } from './register/hanamesh-bound'
 import { sidebarFeature } from './register/sidebar'
 import { sidebarTweaksFeature } from './register/sidebar-tweaks'
 import { registerStyle } from './register/style'
@@ -23,6 +24,7 @@ const NAVIGATION_EFFECT = 'dsh-tauri: navigation (new session, add workspace)'
 const ZOOM_SHORTCUT_EFFECT = 'dsh-tauri: zoom shortcuts (ctrl/cmd +/-/0)'
 const SIDEBAR_TWEAKS_EFFECT = 'dsh-tauri: sidebar tweaks (hide collapse toggle, center brand)'
 const STYLE_EFFECT = 'dsh-tauri: style (sidebar background)'
+const HANAMESH_BOUND_EFFECT = 'dsh-tauri: hanamesh bound refresh'
 /** 插件体：注册侧边栏桥、导航命令、缩放快捷键与侧边栏 UI 微调。 */
 export function apply(ctx: ClientContext): void {
   // issue #573：独立浏览器没有桌面宿主，保留原生侧栏控件与缩放快捷键。
@@ -34,4 +36,5 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(navigationFeature, NAVIGATION_EFFECT)
   ctx.effect(zoomShortcutFeature, ZOOM_SHORTCUT_EFFECT)
   ctx.effect(sidebarTweaksFeature, SIDEBAR_TWEAKS_EFFECT)
+  ctx.effect(hanameshBoundFeature, HANAMESH_BOUND_EFFECT)
 }

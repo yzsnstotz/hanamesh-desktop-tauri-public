@@ -17,6 +17,7 @@ pub(crate) mod win_inspector;
 #[cfg(windows)]
 pub(crate) mod win_spawn;
 
+mod hanamesh_overlay;
 mod health;
 mod install;
 mod launch;

@@ -291,36 +291,6 @@ pub fn verify_sha256(buffer: &[u8], expected: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 从 Node.js 官方同版本 SHASUMS256.txt 中读取当前平台包的摘要。
-pub async fn fetch_node_sha256(download_url: &str) -> Result<String, String> {
-    let (base, filename) = download_url.rsplit_once('/').ok_or_else(|| {
-        "INTEGRITY_METADATA_INVALID: Node.js download URL has no filename".to_string()
-    })?;
-    let checksums_url = format!("{base}/SHASUMS256.txt");
-    let checksums = reqwest::Client::builder()
-        .user_agent("deepseek-harness-desktop")
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("INTEGRITY_METADATA_FAILED: {e}"))?
-        .get(&checksums_url)
-        .send()
-        .await
-        .map_err(|e| format!("INTEGRITY_METADATA_FAILED: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("INTEGRITY_METADATA_FAILED: {e}"))?
-        .text()
-        .await
-        .map_err(|e| format!("INTEGRITY_METADATA_FAILED: {e}"))?;
-
-    checksums
-        .lines()
-        .filter_map(|line| line.split_once(char::is_whitespace))
-        .find_map(|(digest, name)| {
-            (name.trim_start_matches([' ', '*']) == filename).then(|| digest.to_string())
-        })
-        .ok_or_else(|| format!("INTEGRITY_METADATA_MISSING: no checksum for {filename}"))
-}
-
 /// 删除目录并等待 Windows 文件锁释放。
 ///
 /// 结束 dsh/node 进程后，加载进内存的 DLL 句柄不会立即释放，删除目录可能
@@ -554,6 +524,50 @@ pub async fn ensure_extract<'a, R: Runtime>(
 
     commit_staged_install(&staging, &dest, &backup).await?;
     Ok(())
+}
+
+/// Extract the reviewed HanaMesh DSH closure from `package/runtime` and atomically
+/// install only that runtime subtree.
+pub async fn ensure_extract_bundled_dsh<'a, R: Runtime>(
+    tracker: &'a ProgressTracker<'a, R>,
+    buffer: Vec<u8>,
+    dest: PathBuf,
+) -> Result<(), String> {
+    use super::extractor::extract_tgz;
+
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    let leaf = dest
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("dsh");
+    let unpack = parent.join(format!(".{leaf}.bundle-unpacking-{}", std::process::id()));
+    let staging = parent.join(format!(".{leaf}.installing-{}", std::process::id()));
+    let backup = parent.join(format!(".{leaf}.backup"));
+    remove_path_if_exists(&unpack).await?;
+    remove_path_if_exists(&staging).await?;
+    fs::create_dir_all(&unpack).map_err(|error| error.to_string())?;
+    extract_tgz(tracker, &buffer, &unpack)?;
+    let runtime = unpack.join("package").join("runtime");
+    let entry = runtime
+        .join("node_modules")
+        .join("@deepseek-ai")
+        .join("dsh")
+        .join("lib")
+        .join("bin.js");
+    if !entry.is_file() {
+        let _ = remove_path_if_exists(&unpack).await;
+        return Err(format!(
+            "BUNDLED_RUNTIME_LAYOUT_INVALID: missing {}",
+            entry.display()
+        ));
+    }
+    fs::rename(&runtime, &staging)
+        .map_err(|error| format!("BUNDLED_RUNTIME_STAGE_FAILED: {error}"))?;
+    remove_path_if_exists(&unpack).await?;
+    #[cfg(unix)]
+    super::utils::fix_recursive_permissions(&staging)
+        .map_err(|error| format!("Failed to fix permissions: {error}"))?;
+    commit_staged_install(&staging, &dest, &backup).await
 }
 
 #[cfg(test)]
