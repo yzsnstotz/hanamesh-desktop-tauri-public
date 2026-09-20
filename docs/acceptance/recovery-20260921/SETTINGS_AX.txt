@@ -1,0 +1,45 @@
+ button 1
+ button 2
+ button 3
+ button Add attachment
+ button Agent presets
+ button Archive
+ button Back to app
+ button Expand sidebar
+ button General
+ button HanaMesh
+ button Models
+ button Pets
+ button Plugins
+ button Send message
+ button 供应商
+ button 去网站
+ button 去网站绑定
+ button 应用库来源
+ button 重新检查
+ button 重试注册
+ group 1
+ pop up button Choose workspace
+ pop up button Commands
+ pop up button Standard mode
+ static text HanaMesh
+ static text Into the Unknown
+ static text Preview
+ static text hanamesh-core 0.2.0-rc.20 · DSH >=0.1.5-alpha.1 <0.2.0（已实测 0.1.5-alpha.1、0.1.5-rc.2）
+ static text 使用记录：已安装 0.2.0-rc.6
+ static text 允许 HanaMesh 记录并上报本设备的使用事件（安装/打开/使用/卸载；不含内容与对话）
+ static text 关于
+ static text 可领权益 / 认领状态：绑定后在网站查看
+ static text 套件与单包互斥：已单独安装 hanamesh-usage 或 @hanamesh/dsh-app-host 的用户，装 hanamesh-core 前先 dsh plugin remove 它们；已装套件后再单独安装它们同样会以 duplicate loader entry id 起不来。
+ static text 应用容器：已安装 0.1.0-rc.18
+ static text 当前：已关闭
+ static text 我的 Hana
+ static text 撤回后本地缓冲清空并向服务端发起删除；原始记录服务端保留 90 天。
+ static text 数据授权
+ static text 暂不可用：NOT_CONNECTED
+ static text 本设备贡献累计
+ static text 组件
+ static text 绑定状态读取中…
+ static text 设备 id：dRVNdrz0…　注册：注册失败：CORE_UPSTREAM_UNAVAILABLE
+ static text 设备身份
+ static text 账号

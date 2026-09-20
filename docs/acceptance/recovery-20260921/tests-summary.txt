@@ -1,0 +1,7 @@
+py exit=0
+sh exit=0
+test result: ok. 584 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.44s
+cargo exit=
+Ran 7 tests in 0.026s
+
+OK
