@@ -26,7 +26,7 @@ pub(super) struct PreparedOfflineInstall {
 ///
 /// 稳定副本与 package.json 一起位于 profile 内；使用相对 spec 后，克隆或移动
 /// profile 时不会继续指向源 profile 的绝对路径。
-fn bundled_profile_spec(artifact: &str) -> Result<String, String> {
+pub(crate) fn bundled_profile_spec(artifact: &str) -> Result<String, String> {
     let artifact = safe_artifact_name(artifact)?;
     Ok(format!("file:./{STABLE_PROFILE_DIR}/{artifact}"))
 }

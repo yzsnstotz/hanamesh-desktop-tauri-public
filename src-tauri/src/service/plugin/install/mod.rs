@@ -60,7 +60,7 @@ mod allowlist;
 mod artifact;
 mod diagnose;
 mod env;
-mod offline;
+pub(crate) mod offline;
 mod pnpm;
 mod single;
 mod spec;

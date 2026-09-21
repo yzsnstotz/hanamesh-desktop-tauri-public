@@ -10,6 +10,8 @@ export interface PreinstallPlugin {
   /** 无 chip 但默认勾选（首次引导直接勾上，不标「推荐」） */
   defaultChecked: boolean
   installed: boolean
+  /** 随包闭包已装但钉着旧版随包 tgz：向导按「可升级」重新给出安装项 */
+  outdated: boolean
 }
 
 /** Rust 侧 preinstall-log 事件载荷（dsh plugin 进程输出行） */

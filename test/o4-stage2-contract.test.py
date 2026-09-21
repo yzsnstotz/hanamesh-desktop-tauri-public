@@ -10,14 +10,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class O4Stage2Contract(unittest.TestCase):
     def test_rc3_identity_is_consistent(self):
-        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], "0.1.0-rc.4")
-        self.assertEqual(json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"], "0.1.0-rc.4")
-        self.assertIn('version = "0.1.0-rc.4"', (ROOT / "src-tauri/Cargo.toml").read_text())
+        self.assertEqual(json.loads((ROOT / "package.json").read_text())["version"], "0.1.0-rc.5")
+        self.assertEqual(json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"], "0.1.0-rc.5")
+        self.assertIn('version = "0.1.0-rc.5"', (ROOT / "src-tauri/Cargo.toml").read_text())
 
     def test_frozen_plugin_preset(self):
         presets = json.loads((ROOT / "src-tauri/resources/preset-plugins.json").read_text())
         by_id = {item["id"]: item for item in presets}
-        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.20")
+        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.22")
         self.assertTrue(by_id["hanamesh-core"]["defaultChecked"])
         self.assertEqual(by_id["dsh-plugin-tether"]["spec"], "dsh-plugin-tether@0.1.14")
         self.assertEqual(
@@ -32,16 +32,16 @@ class O4Stage2Contract(unittest.TestCase):
         bundle = core["bundled"]
         expected = {
             "hanamesh-core": (
-                "hanamesh-core-0.2.0-rc.20.tgz",
-                "b54e883fc4b223f75ac247b1bed9c2f20084ea25ba79e322ce41e316d7641a95",
+                "hanamesh-core-0.2.0-rc.22.tgz",
+                "7deda7a50209df2d361d69c4d1686098d5d1e206728b0be8608bcad6cb05ebb6",
             ),
             "hanamesh-usage": (
                 "hanamesh-usage-0.2.0-rc.6.tgz",
                 "c725f36da2f09bd363eea61405e3c05fae29ffb57af7ca4c174ce9ae1e0febef",
             ),
             "@hanamesh/dsh-app-host": (
-                "hanamesh-dsh-app-host-0.1.0-rc.18.tgz",
-                "59bfe7f805509ea0f3881c13687f6ee3e0519ba949b0ec5fe5a4bebb78f8f402",
+                "hanamesh-dsh-app-host-0.1.0-rc.20.tgz",
+                "0b7d3bd651938e5bfa00296e1ff111e3ded862ffeef6d06a798ecb5152ad6b90",
             ),
             "@hanamesh/lib-provision": (
                 "hanamesh-lib-provision-0.1.0-rc.1.tgz",

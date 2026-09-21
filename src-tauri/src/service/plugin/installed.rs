@@ -64,6 +64,39 @@ pub(crate) fn list_installed(app_handle: &AppHandle) -> HashSet<String> {
     set
 }
 
+/// 已安装插件的 `dependencies` 声明（包名 → spec），供随包闭包的「是否过期」判定。
+pub(crate) fn installed_specs(app_handle: &AppHandle) -> HashMap<String, String> {
+    let manifest_path = profile_dir(app_handle).join("package.json");
+    let Ok(content) = std::fs::read_to_string(&manifest_path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<ProfilePackageJson>(&content)
+        .map(|manifest| manifest.dependencies)
+        .unwrap_or_default()
+}
+
+/// 随包闭包预设是否已过期：包已装在 profile 里，但其 spec 不再指向本版本随包的
+/// 稳定副本（`file:./.hanamesh-bundles/<artifact>`）。应用升级换了随包 tgz 后，旧
+/// profile 仍钉着上一版；此时它不能再算「已安装」，否则首启向导只显示「Installed」
+/// 而没有任何升级入口（2026-09-21 rc.4 → rc.5 实测）。把它报成 `outdated`，向导
+/// 重新给出安装项，走同一条随包安装流程即为原地升级（deviceId 等 storage-domain
+/// 数据不动）。非随包预设（registry/git spec）永不判过期。
+pub(crate) fn bundled_preset_outdated(
+    specs: &HashMap<String, String>,
+    preset: &PreinstallPluginInfo,
+) -> bool {
+    let Some(bundled) = preset.bundled.as_ref() else {
+        return false;
+    };
+    let Some(actual) = specs.get(installed_name(preset)) else {
+        return false;
+    };
+    match super::install::offline::bundled_profile_spec(&bundled.artifact) {
+        Ok(expected) => actual != &expected,
+        Err(_) => false,
+    }
+}
+
 /// 插件是否仍被 profile 清单（`dependencies` / `dsh.profile.bundles`）引用。
 ///
 /// 供卸载后校验使用（见 [`super::install::remove`]）：`dsh plugin remove` 以子进程
@@ -88,6 +121,8 @@ pub struct PreinstallPlugin {
     /// 无 chip 但默认勾选（首次引导直接勾上，不标「推荐」）
     pub default_checked: bool,
     pub installed: bool,
+    /// 随包闭包已装但钉着旧版随包 tgz：向导按「可升级」重新给出安装项。
+    pub outdated: bool,
 }
 
 /// 用于“已安装”检测的包名：预设显式声明 `package` 时用它（scoped 包名与预设
@@ -99,6 +134,7 @@ pub(crate) fn installed_name(p: &PreinstallPluginInfo) -> &str {
 /// 预装插件列表（含 installed 状态），前端渲染用
 pub fn list(app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
     let installed = list_installed(app_handle);
+    let specs = installed_specs(app_handle);
     let is_windows = cfg!(windows);
     // 弃用插件（deprecated-plugins.json 登记）不再提供安装入口，启动时自动卸载，
     // 不进入首次引导清单。
@@ -115,7 +151,8 @@ pub fn list(app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
         .map(|p| {
             // 已安装检测以实际 npm 包名为准：预设可显式声明 package（scoped 包
             // 名与预设 id 不一致时），未声明则回落到 id。
-            let is_installed = installed.contains(installed_name(&p));
+            let outdated = bundled_preset_outdated(&specs, &p);
+            let is_installed = installed.contains(installed_name(&p)) && !outdated;
             PreinstallPlugin {
                 id: p.id,
                 name: p.name,
@@ -123,8 +160,10 @@ pub fn list(app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
                 repo_url: p.repo_url,
                 recommended: p.recommended,
                 fix: p.fix,
-                default_checked: p.default_checked,
+                // 过期的随包闭包默认勾选：用户一键即升级。
+                default_checked: p.default_checked || outdated,
                 installed: is_installed,
+                outdated,
             }
         })
         .collect()
@@ -286,5 +325,52 @@ mod tests {
             ..installed
         };
         assert_eq!(installed_name(&plain), "dsh-session-context-menu");
+    }
+
+    #[test]
+    fn bundled_preset_is_outdated_only_when_pinned_to_another_shipped_artifact() {
+        use super::super::preset::BundledPluginInfo;
+        let preset = PreinstallPluginInfo {
+            id: "hanamesh-core".into(),
+            spec: "hanamesh-core@0.2.0-rc.21".into(),
+            package: None,
+            bundled: Some(BundledPluginInfo {
+                package: "hanamesh-core".into(),
+                artifact: "hanamesh-core-0.2.0-rc.21.tgz".into(),
+                sha256: "0".repeat(64),
+                overrides: Default::default(),
+                support_dependencies: Default::default(),
+            }),
+            name: "HanaMesh Core".into(),
+            description: String::new(),
+            repo_url: String::new(),
+            recommended: false,
+            fix: false,
+            default_checked: true,
+            win_only: false,
+            internal: false,
+        };
+        let mut specs = HashMap::new();
+        // not installed at all → not outdated (plain "install")
+        assert!(!bundled_preset_outdated(&specs, &preset));
+        // pinned to the previous app's shipped tgz → outdated (upgrade)
+        specs.insert(
+            "hanamesh-core".to_string(),
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.20.tgz".to_string(),
+        );
+        assert!(bundled_preset_outdated(&specs, &preset));
+        // pinned to the current shipped tgz → current
+        specs.insert(
+            "hanamesh-core".to_string(),
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.21.tgz".to_string(),
+        );
+        assert!(!bundled_preset_outdated(&specs, &preset));
+        // a preset without a bundled closure is never judged by this rule
+        let registry = PreinstallPluginInfo {
+            bundled: None,
+            ..preset
+        };
+        specs.insert("hanamesh-core".to_string(), "0.2.0-rc.1".to_string());
+        assert!(!bundled_preset_outdated(&specs, &registry));
     }
 }

@@ -50,8 +50,27 @@ struct Library<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppHostConfig<'a> {
+    /// The shell's own webview origin(s). The DSH workspace runs inside the shell's iframe, so an
+    /// app frame has two ancestors; app-host's `frame-ancestors` must name both or the webview
+    /// refuses to render the app document (blank view, rc.4 2026-09-21).
+    frame_ancestors: Vec<&'static str>,
     node_binary: String,
     library: Library<'a>,
+}
+
+/// Origins a Tauri 2 window loads the bundled frontend from: `tauri://localhost` on macOS/Linux,
+/// `http://tauri.localhost` on Windows (WebView2 has no custom-scheme origins); debug builds add
+/// the Vite dev server so `pnpm dev:desktop` behaves like release.
+fn shell_webview_origins() -> Vec<&'static str> {
+    let mut origins = if cfg!(windows) {
+        vec!["http://tauri.localhost"]
+    } else {
+        vec!["tauri://localhost"]
+    };
+    if cfg!(debug_assertions) {
+        origins.push("http://localhost:1420");
+    }
+    origins
 }
 
 #[derive(Serialize)]
@@ -338,6 +357,7 @@ fn render(
     serde_yaml::to_string(&vec![Entry {
         id: "hanamesh-app-host",
         config: AppHostConfig {
+            frame_ancestors: shell_webview_origins(),
             node_binary: node.to_string_lossy().into_owned(),
             library: Library {
                 sources: vec![LibrarySource {
@@ -420,6 +440,12 @@ mod tests {
         )
         .expect("render overlay");
         assert!(yaml.contains("id: hanamesh-app-host"));
+        assert!(yaml.contains("frameAncestors:\n"));
+        assert!(yaml.contains(if cfg!(windows) {
+            "- http://tauri.localhost"
+        } else {
+            "- tauri://localhost"
+        }));
         assert!(yaml.contains("manifestUrl: https://market.hanamesh.com/catalog-source.json"));
         assert!(yaml.contains("profileName: tauri"));
         assert!(yaml.contains("registry: https://registry.npmjs.org"));

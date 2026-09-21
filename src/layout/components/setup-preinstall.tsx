@@ -72,6 +72,11 @@ function PluginRow({ plugin, checked, toUninstall, disabled, onToggle, onOpenRep
               {t('preinstall.installed')}
             </Chip>
           </If>
+          <If cond={plugin.outdated && !plugin.installed && !toUninstall}>
+            <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">
+              {t('preinstall.update')}
+            </Chip>
+          </If>
           <If cond={toUninstall}>
             <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
               {t('preinstall.to_uninstall')}

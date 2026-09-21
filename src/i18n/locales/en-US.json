@@ -28,6 +28,7 @@
   "preinstall.subtitle": "Choose which plugins to install before starting. You can manage them later from Settings → Plugin Market.",
   "preinstall.recommend": "Recommended",
   "preinstall.fix": "Fix",
+  "preinstall.update": "Update",
   "preinstall.installed": "Installed",
   "preinstall.to_uninstall": "To be uninstalled",
   "preinstall.confirm": "Install",
