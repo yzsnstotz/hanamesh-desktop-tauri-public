@@ -77,3 +77,30 @@ The byte-exact app-host rc.18 tgz still contains upstream
 embedded document is stale and is not a runtime input; the same archive's
 `package.json` identifies rc.18 and MIT. HanaMesh records the inconsistency here
 instead of rewriting the upstream tgz and invalidating its registered SHA-256.
+
+## App-host overlay merges the profile patch
+
+DSH applies a `--patch` entry's `config` by replacing the target plugin's whole
+config. The shell's regenerated `shell/hanamesh-app-host.patch.yml` therefore
+used to erase anything a user declared for `hanamesh-app-host` in
+`profiles/<name>/cordis.patch.yml` (rc.8 finding, e.g.
+`router.codingOauth.mode: file`). Since rc.9 the shell reads that profile patch
+first (read-only, never rewritten), folds every `hanamesh-app-host` `config`
+mapping it contains in order, and deep-merges its own keys (`frameAncestors`,
+`nodeBinary`, `library.*`) over them. Shell keys always win; user keys the shell
+does not own are written back verbatim. A missing, unparseable, or non-array
+profile patch falls back to the bare shell overlay (with a warning in the shell
+log). Bundle-composed defaults are not consulted; only the profile patch is.
+
+## Browser-session auth and `--skip-auth`
+
+Upstream dsh-tauri 0.15.5 already launched `dsh web` with `--skip-auth` (its
+own `alpha_auth` patch adds the flag and sets `DSH_SKIP_AUTH=1`); HanaMesh did
+not change this. With the flag, `dsh-client-connection`'s `authorizeIndex`
+serves `/` with HTTP 200 and no `Set-Cookie`, and `requestRejection` never
+returns 401. Third-party plugins that perform the launch-token → cookie
+exchange themselves (e.g. `dsh-plugin-tether`, which requires a 303 with exactly
+one `Set-Cookie`) log an exchange error under this shell; the error is benign
+because no request is rejected for a missing cookie. Dropping `--skip-auth`
+would require the shell to complete the `SameSite=Strict` cookie exchange from a
+cross-site iframe, which upstream documented as not workable.

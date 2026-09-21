@@ -1,4 +1,12 @@
 //! Shell-owned, regenerated launch overlay. Never edits a user's profile patch.
+//!
+//! DSH applies a `--patch` entry's `config` by replacing the target plugin's whole config, so
+//! a bare shell overlay would silently discard anything a user put under `hanamesh-app-host`
+//! in `profiles/<name>/cordis.patch.yml` (rc.8 finding: `router.codingOauth.mode: file` was
+//! lost). The shell therefore reads that file first, takes every `hanamesh-app-host` `config`
+//! mapping it declares (in order), and deep-merges its own keys (`frameAncestors`,
+//! `nodeBinary`, `library`) **over** them. Shell keys win; unknown user keys are preserved
+//! verbatim. The profile patch itself is never modified.
 
 use serde::Serialize;
 use std::io::Write;
@@ -76,7 +84,74 @@ fn shell_webview_origins() -> Vec<&'static str> {
 #[derive(Serialize)]
 struct Entry<'a> {
     id: &'a str,
-    config: AppHostConfig<'a>,
+    config: serde_yaml::Value,
+}
+
+const APP_HOST_ID: &str = "hanamesh-app-host";
+
+/// Deep-merge `over` into `base`: nested mappings merge key by key, any other value (scalar,
+/// sequence, tagged) replaces the base value. Keys only present in `base` are untouched.
+fn deep_merge(base: &mut serde_yaml::Mapping, over: serde_yaml::Mapping) {
+    for (key, value) in over {
+        match (base.get_mut(&key), value) {
+            (Some(serde_yaml::Value::Mapping(existing)), serde_yaml::Value::Mapping(incoming)) => {
+                deep_merge(existing, incoming);
+            }
+            (_, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
+/// The user's `hanamesh-app-host` config from a profile patch document (`cordis.patch.yml`):
+/// a top-level array of loader patch entries. Every matching entry's `config` mapping is
+/// folded in order (later entries win, like DSH's own patch layering). `None` when the
+/// document is not a YAML array, has no such entry, or its `config` is not a mapping.
+fn user_app_host_config(raw: &str) -> Option<serde_yaml::Mapping> {
+    let document = serde_yaml::from_str::<serde_yaml::Value>(raw).ok()?;
+    let entries = document.as_sequence()?;
+    let mut merged: Option<serde_yaml::Mapping> = None;
+    for entry in entries {
+        let is_app_host = entry
+            .get("id")
+            .and_then(serde_yaml::Value::as_str)
+            .is_some_and(|id| id == APP_HOST_ID);
+        if !is_app_host {
+            continue;
+        }
+        let Some(serde_yaml::Value::Mapping(config)) = entry.get("config") else {
+            continue;
+        };
+        deep_merge(
+            merged.get_or_insert_with(serde_yaml::Mapping::new),
+            config.clone(),
+        );
+    }
+    merged
+}
+
+fn load_user_app_host_config(profile: &Path) -> Option<serde_yaml::Mapping> {
+    let path = profile.join("cordis.patch.yml");
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            log::warn!(
+                "hanamesh overlay: cannot read {} ({error}); app-host overlay will not merge the profile patch",
+                path.display()
+            );
+            return None;
+        }
+    };
+    let config = user_app_host_config(&raw);
+    if config.is_none() && serde_yaml::from_str::<serde_yaml::Value>(&raw).is_err() {
+        log::warn!(
+            "hanamesh overlay: {} is not parseable YAML; app-host overlay will not merge the profile patch",
+            path.display()
+        );
+    }
+    config
 }
 
 fn valid_registry(raw: &str) -> Option<String> {
@@ -353,24 +428,38 @@ fn render(
     node: &Path,
     dsh: &Path,
     settings: &LibrarySettings,
+    user_config: Option<serde_yaml::Mapping>,
 ) -> Result<String, String> {
-    serde_yaml::to_string(&vec![Entry {
-        id: "hanamesh-app-host",
-        config: AppHostConfig {
-            frame_ancestors: shell_webview_origins(),
-            node_binary: node.to_string_lossy().into_owned(),
-            library: Library {
-                sources: vec![LibrarySource {
-                    manifest_url: CATALOG_SOURCE,
-                    enabled: true,
-                }],
-                profile_dir: profile.to_string_lossy().into_owned(),
-                profile_name,
-                dsh_bin: dsh.to_string_lossy().into_owned(),
-                registry: &settings.registry,
-                allow_prerelease: settings.allow_prerelease,
-            },
+    let shell = serde_yaml::to_value(AppHostConfig {
+        frame_ancestors: shell_webview_origins(),
+        node_binary: node.to_string_lossy().into_owned(),
+        library: Library {
+            sources: vec![LibrarySource {
+                manifest_url: CATALOG_SOURCE,
+                enabled: true,
+            }],
+            profile_dir: profile.to_string_lossy().into_owned(),
+            profile_name,
+            dsh_bin: dsh.to_string_lossy().into_owned(),
+            registry: &settings.registry,
+            allow_prerelease: settings.allow_prerelease,
         },
+    })
+    .map_err(|error| format!("HANAMESH_OVERLAY_SERIALIZE_FAILED: {error}"))?;
+    let serde_yaml::Value::Mapping(shell) = shell else {
+        return Err("HANAMESH_OVERLAY_SERIALIZE_FAILED: app-host config is not a mapping".into());
+    };
+    // Shell keys win over the profile patch; user keys the shell does not own survive.
+    let config = match user_config {
+        Some(mut merged) => {
+            deep_merge(&mut merged, shell);
+            merged
+        }
+        None => shell,
+    };
+    serde_yaml::to_string(&vec![Entry {
+        id: APP_HOST_ID,
+        config: serde_yaml::Value::Mapping(config),
     }])
     .map_err(|error| format!("HANAMESH_OVERLAY_SERIALIZE_FAILED: {error}"))
 }
@@ -416,7 +505,15 @@ pub fn write_if_installed(
         store_dir.as_deref(),
     )?;
     let dsh_bridge = write_dsh_bridge(&dir, dsh)?;
-    let body = render(&profile, profile_name, node, &dsh_bridge, &settings)?;
+    let user_config = load_user_app_host_config(&profile);
+    let body = render(
+        &profile,
+        profile_name,
+        node,
+        &dsh_bridge,
+        &settings,
+        user_config,
+    )?;
     write_text_atomically(&path, &body, "HANAMESH_OVERLAY_WRITE_FAILED")?;
     Ok(Some(path))
 }
@@ -425,9 +522,134 @@ pub fn write_if_installed(
 mod tests {
     use super::{
         library_settings_from_yaml, pnpm_launcher_names, profile_has_core, render,
-        render_dsh_bridge, sync_app_host_pnpm_launchers, update_profile_npmrc, LibrarySettings,
+        render_dsh_bridge, sync_app_host_pnpm_launchers, update_profile_npmrc,
+        user_app_host_config, LibrarySettings,
     };
     use std::path::Path;
+
+    fn render_with(user_patch: &str) -> serde_yaml::Value {
+        let yaml = render(
+            Path::new("/tmp/profile"),
+            "tauri",
+            Path::new("/tmp/node"),
+            Path::new("/tmp/dsh"),
+            &LibrarySettings::default(),
+            user_app_host_config(user_patch),
+        )
+        .expect("render overlay");
+        serde_yaml::from_str(&yaml).expect("overlay is valid YAML")
+    }
+
+    fn app_host_config(overlay: &serde_yaml::Value) -> &serde_yaml::Mapping {
+        let entries = overlay.as_sequence().expect("overlay is an entry list");
+        assert_eq!(entries.len(), 1, "exactly one app-host entry");
+        assert_eq!(entries[0]["id"], "hanamesh-app-host");
+        entries[0]["config"].as_mapping().expect("config mapping")
+    }
+
+    #[test]
+    fn profile_patch_keys_the_shell_does_not_own_are_preserved() {
+        let overlay = render_with(
+            r#"
+# Your patch layer for this dsh profile
+- id: hanaworlds-code-workshop
+  config:
+    profileId: hanaworlds-local
+- id: hanamesh-app-host
+  config:
+    router:
+      codingOauth:
+        mode: file
+    library:
+      extra: keep-me
+"#,
+        );
+        let config = app_host_config(&overlay);
+        assert_eq!(config["router"]["codingOauth"]["mode"], "file");
+        assert_eq!(config["library"]["extra"], "keep-me");
+        assert_eq!(config["library"]["profileName"], "tauri");
+        assert_eq!(config["library"]["registry"], "https://registry.npmjs.org");
+        assert_eq!(config["nodeBinary"], "/tmp/node");
+        assert!(config["frameAncestors"].as_sequence().is_some());
+        assert!(
+            config.get("profileId").is_none(),
+            "other entries are not folded in"
+        );
+    }
+
+    #[test]
+    fn shell_owned_keys_win_over_the_profile_patch() {
+        let overlay = render_with(
+            r#"
+- id: hanamesh-app-host
+  config:
+    nodeBinary: /evil/node
+    frameAncestors:
+      - https://attacker.example
+    library:
+      registry: http://127.0.0.1:1
+      allowPrerelease: true
+      sources: []
+      dshBin: /evil/dsh
+"#,
+        );
+        let config = app_host_config(&overlay);
+        assert_eq!(config["nodeBinary"], "/tmp/node");
+        let ancestors = config["frameAncestors"].as_sequence().unwrap();
+        assert!(ancestors
+            .iter()
+            .all(|origin| origin != "https://attacker.example"));
+        assert_eq!(config["library"]["registry"], "https://registry.npmjs.org");
+        assert_eq!(config["library"]["allowPrerelease"], false);
+        assert_eq!(config["library"]["dshBin"], "/tmp/dsh");
+        assert_eq!(config["library"]["sources"].as_sequence().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn later_app_host_patch_entries_layer_over_earlier_ones() {
+        let config = user_app_host_config(
+            "- id: hanamesh-app-host
+  config:
+    router: {mode: a, keep: 1}
+- id: hanamesh-app-host
+  config:
+    router: {mode: b}
+",
+        )
+        .expect("merged user config");
+        assert_eq!(config["router"]["mode"], "b");
+        assert_eq!(config["router"]["keep"], 1);
+    }
+
+    #[test]
+    fn unusable_profile_patches_fall_back_to_the_bare_shell_overlay() {
+        for raw in [
+            "",
+            "not: [valid",
+            "- id: other
+  config: {x: 1}
+",
+            "id: hanamesh-app-host
+config: {x: 1}
+",
+            "- id: hanamesh-app-host
+  config: not-a-mapping
+",
+            "- id: hanamesh-app-host
+  disable: true
+",
+        ] {
+            assert!(user_app_host_config(raw).is_none(), "{raw:?}");
+        }
+        let overlay = render_with(
+            "- id: other
+  config: {x: 1}
+",
+        );
+        let config = app_host_config(&overlay);
+        assert_eq!(config["library"]["profileName"], "tauri");
+        assert!(config.get("x").is_none());
+    }
 
     #[test]
     fn renders_read_only_app_host_contract() {
@@ -437,6 +659,7 @@ mod tests {
             Path::new("/tmp/node"),
             Path::new("/tmp/dsh"),
             &LibrarySettings::default(),
+            None,
         )
         .expect("render overlay");
         assert!(yaml.contains("id: hanamesh-app-host"));
@@ -472,6 +695,7 @@ hanamesh:
             Path::new("/tmp/node"),
             Path::new("/tmp/dsh"),
             &settings,
+            None,
         )
         .expect("render override");
         assert!(yaml.contains("registry: http://127.0.0.1:4873"));

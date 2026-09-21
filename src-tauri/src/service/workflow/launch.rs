@@ -62,6 +62,12 @@ async fn wait_for_port_release(port: u16) {
     }
 }
 
+/// `HANAMESH_SHELL` 的值：`hanamesh-desktop/<app version>`，交给 DSH 进程环境，
+/// hanamesh-core 原样作为设备标签的 `shell` 字段发送。
+fn hanamesh_shell_label(app_version: &str) -> String {
+    format!("hanamesh-desktop/{app_version}")
+}
+
 /// 从起始端口向上查找第一个空闲端口，绝不结束未知的端口占用进程。
 fn find_available_port(start: u16) -> Result<u16, String> {
     find_available_port_by(start, is_port_in_use)
@@ -513,6 +519,12 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
     envs.insert(
         "DSHM_REGISTRY_URL".to_string(),
         "https://market.hanamesh.com/plugins.json".to_string(),
+    );
+    // 壳身份：hanamesh-core 把它作为设备标签的 `shell` 字段上报（值形如
+    // `hanamesh-desktop/0.1.0-rc.9`）。只是一个标签，壳不据此做任何业务判断。
+    envs.insert(
+        "HANAMESH_SHELL".to_string(),
+        hanamesh_shell_label(&app_handle.package_info().version.to_string()),
     );
     // 把服务实际使用的 node 路径显式交给子进程（pnpm/dsh shim 的 DSH_NODE
     // 优先）：市场（dsh-market）等子进程经 PATH 解析 node 可能与桌面端预检
@@ -974,6 +986,18 @@ mod tests {
 
     /// 端口自愈（issue #91）：自动避让递增遗留的非默认端口，在回落目标空闲时
     /// 回落到目标（默认端口或用户手动端口），回落目标被占时维持当前端口。
+    #[test]
+    fn hanamesh_shell_env_names_the_desktop_shell_and_its_version() {
+        assert_eq!(
+            hanamesh_shell_label("0.1.0-rc.9"),
+            "hanamesh-desktop/0.1.0-rc.9"
+        );
+        assert_eq!(
+            hanamesh_shell_label(env!("CARGO_PKG_VERSION")),
+            format!("hanamesh-desktop/{}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
     #[test]
     fn heal_port_returns_target_when_free() {
         // 自动递增遗留 3084，默认 3080 空闲 → 回落默认端口
