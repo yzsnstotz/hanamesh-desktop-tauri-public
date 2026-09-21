@@ -20,7 +20,7 @@ The `0.1.0-rc.3` candidate adds only HanaMesh-owned shell seams on top of the
 same upstream base: bundled pinned runtime staging, a shell-generated app-host
 overlay, preset plugin metadata, the strict `hanamesh://bound` ingress, and a
 single iframe refresh bridge. It refreshes the offline first-party closure to
-core rc.24, usage rc.6, app-host rc.23, lib-provision rc.1, and Zod 4.5.4, and
+core rc.25, usage rc.6, app-host rc.24, lib-provision rc.1, and Zod 4.5.4, and
 adds bounded download failures, proxy passthrough, and pre-install disk checks.
 The generated runtime archives are ignored from Git and are reproduced from the
 checked-in lock file with SHA-256 verification.
