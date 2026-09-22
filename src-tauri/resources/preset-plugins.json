@@ -1,23 +1,23 @@
 [
   {
     "id": "hanamesh-core",
-    "spec": "hanamesh-core@0.2.0-rc.29",
+    "spec": "hanamesh-core@0.2.0-rc.30",
     "name": "HanaMesh Core",
     "description": "HanaMesh workspace, identity, usage and application-host composition.",
     "repoUrl": "https://github.com/yzsnstotz/hanamesh-core",
     "defaultChecked": true,
     "bundled": {
       "package": "hanamesh-core",
-      "artifact": "hanamesh-core-0.2.0-rc.29.tgz",
-      "sha256": "b569b33ea5eccc447c4730c2e1bb9f67e31b8b55834c27d54279b763e9c44130",
+      "artifact": "hanamesh-core-0.2.0-rc.30.tgz",
+      "sha256": "27d6c2947ce990b906b494669f6bea5b7243bda92ccb9bbbfaab15673dd2fd15",
       "overrides": {
         "hanamesh-usage": {
-          "artifact": "hanamesh-usage-0.2.0-rc.6.tgz",
-          "sha256": "c725f36da2f09bd363eea61405e3c05fae29ffb57af7ca4c174ce9ae1e0febef"
+          "artifact": "hanamesh-usage-0.2.0-rc.7.tgz",
+          "sha256": "ced64f4634a7261bd4cacd823efafc1f14d1fd1fbc1408406a8435535f9038bd"
         },
         "@hanamesh/dsh-app-host": {
-          "artifact": "hanamesh-dsh-app-host-0.1.0-rc.27.tgz",
-          "sha256": "93b193856d33e326500b22b635422571fe42db1ff892b7cdc24f1aba786cd5b5"
+          "artifact": "hanamesh-dsh-app-host-0.1.0-rc.31.tgz",
+          "sha256": "dad07c3939d301cfa0f1a2cd8be514380aee2d37ce394ed42b1ad8b9ad40c50c"
         }
       },
       "supportDependencies": {

@@ -12,10 +12,14 @@ class ForkContractTest(unittest.TestCase):
         package = json.loads((ROOT / "package.json").read_text())
         tauri = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
         self.assertEqual(package["name"], "hanamesh-desktop")
-        self.assertEqual(package["version"], "0.1.0-rc.1")
+        # The invariant is that the three version sources agree, not a frozen literal
+        # (this assertion sat at rc.1 while the product shipped rc.2–rc.11).
+        cargo = (ROOT / "src-tauri/Cargo.toml").read_text()
+        self.assertRegex(package["version"], r"^0\.1\.0-rc\.\d+$")
+        self.assertIn(f'version = "{package["version"]}"', cargo)
         self.assertEqual(tauri["productName"], "HanaMesh")
         self.assertEqual(tauri["identifier"], "com.hanamesh.desktop")
-        self.assertEqual(tauri["version"], "0.1.0-rc.1")
+        self.assertEqual(tauri["version"], package["version"])
 
     def test_runtime_paths_and_ports_are_isolated(self) -> None:
         constants = (ROOT / "src-tauri/src/config/constants.rs").read_text()
