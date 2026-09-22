@@ -1,7 +1,7 @@
 {
   "name": "hanamesh-desktop",
   "type": "module",
-  "version": "0.1.0-rc.13",
+  "version": "0.1.0-rc.14",
   "private": true,
   "packageManager": "pnpm@11.7.0",
   "description": "HanaMesh desktop client",
