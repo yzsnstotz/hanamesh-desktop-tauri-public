@@ -936,6 +936,7 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::bridge::list_preset_pets,
         crate::desktop::pet_mouse::start_pet_mouse_stream,
         crate::desktop::deep_link::take_hanamesh_bound_pending,
+        crate::desktop::deep_link::take_hanamesh_restart_pending,
     ]
 }
 

@@ -89,6 +89,12 @@ export function Iframe({ iframeRef }: IframeProps) {
     post({ type: 'hanamesh://bound-refresh' })
   })
 
+  // 系统级 `hanamesh://restart` 深链（外部浏览器 / `open hanamesh://restart`）：
+  // 走与菜单「重启」同一条链路，iframe 会随之撤下并重载。
+  useListen('hanamesh-restart', () => {
+    void store.harness.restart()
+  })
+
   // 冷启动时事件可能先于 React 监听器；原子消费 pending 兜住该竞态。
   useEffect(() => {
     void invoke<boolean>('take_hanamesh_bound_pending')
@@ -97,6 +103,12 @@ export function Iframe({ iframeRef }: IframeProps) {
           post({ type: 'hanamesh://bound-refresh' })
       })
       .catch(error => console.error('[hanamesh-bound] pending check failed:', error))
+    void invoke<boolean>('take_hanamesh_restart_pending')
+      .then((pending) => {
+        if (pending)
+          void store.harness.restart()
+      })
+      .catch(error => console.error('[hanamesh-restart] pending check failed:', error))
   }, [post])
 
   // iframe → 宿主：iframe 自身的桥共用一个监听器，按 `data.type` 分发
@@ -131,6 +143,13 @@ export function Iframe({ iframeRef }: IframeProps) {
         break
       case 'dsh://style':
         setDshStyle(data)
+        break
+      // HanaMesh 市场的「重启 DSH」：WKWebView 不会把 iframe 内发起的自定义 scheme
+      // 导航交给系统，所以壳内重启只能经本桥（与出站 `hanamesh://bound-refresh`
+      // 同一命名空间）。来源与 origin 已由 `useIframeMessage` 校验；这里不带参数，
+      // 直接走与菜单「重启」相同的 `store.harness.restart()`。
+      case 'hanamesh://restart':
+        void store.harness.restart()
         break
     }
   })
