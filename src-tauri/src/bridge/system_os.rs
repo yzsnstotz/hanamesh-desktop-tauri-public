@@ -7,20 +7,21 @@
 use crate::config;
 use crate::logger;
 use crate::service::core;
+use crate::service::workflow;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 /// 健康检查（通过 Rust 代理，避免 WebView CORS 问题）
 #[tauri::command]
 pub async fn proxy_health_check(app_handle: AppHandle) -> Result<String, String> {
-    let port = config::get_store_dat_setting(&app_handle).port;
-    crate::service::workflow::proxy_health_check(port).await
+    let port = workflow::active_port_or(config::get_store_dat_setting(&app_handle).port);
+    workflow::proxy_health_check(port).await
 }
 
 /// 运行时/版本/诊断信息（侧边栏展示）
 #[tauri::command]
 pub async fn get_runtime_info(app_handle: AppHandle) -> Result<config::RuntimeInfo, String> {
-    let port = config::get_store_dat_setting(&app_handle).port;
+    let port = workflow::active_port_or(config::get_store_dat_setting(&app_handle).port);
     let mut info = config::runtime_info(&app_handle, port);
     info.dsh_version = core::active_version(&app_handle).or(info.dsh_version);
     Ok(info)
@@ -29,7 +30,8 @@ pub async fn get_runtime_info(app_handle: AppHandle) -> Result<config::RuntimeIn
 /// 在系统浏览器中打开 Harness 界面
 #[tauri::command]
 pub async fn open_in_browser(app_handle: AppHandle) -> Result<(), String> {
-    let url = config::get_dsh_service_url(config::get_store_dat_setting(&app_handle).port);
+    let port = workflow::active_port_or(config::get_store_dat_setting(&app_handle).port);
+    let url = config::get_dsh_service_url(port);
     app_handle
         .opener()
         .open_url(url, None::<&str>)
@@ -43,7 +45,8 @@ pub async fn open_in_browser(app_handle: AppHandle) -> Result<(), String> {
 /// 单例剪贴板导致的崩溃/挂死（同「复制日志」）。
 #[tauri::command]
 pub async fn copy_service_url(app_handle: AppHandle) -> Result<(), String> {
-    let url = config::get_dsh_service_url(config::get_store_dat_setting(&app_handle).port);
+    let port = workflow::active_port_or(config::get_store_dat_setting(&app_handle).port);
+    let url = config::get_dsh_service_url(port);
     crate::bridge::write_clipboard_text(url).await
 }
 

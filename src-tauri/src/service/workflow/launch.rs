@@ -738,7 +738,7 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
             outcome.map(|(stdout, stderr, pid, handle)| {
                 // PID 与句柄作为整体一次登记，与退出清理（take 一并取出）配对
                 let handle_value = handle as usize;
-                set_owned_process_with_handle(pid, handle_value);
+                set_owned_process_with_handle(pid, setting.port, handle_value);
                 let exit_app_handle = app_handle.clone();
                 std::thread::spawn(move || unsafe {
                     let process_handle = handle_value as HANDLE;
@@ -856,7 +856,7 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
             let pid = child.id();
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
-            set_owned_process(pid);
+            set_owned_process(pid, setting.port);
             let exit_app_handle = app_handle.clone();
             std::thread::spawn(move || {
                 let code = child.wait().ok().and_then(|status| status.code());

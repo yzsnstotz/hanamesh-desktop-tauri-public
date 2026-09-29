@@ -37,6 +37,8 @@ pub(crate) static LAUNCH_GUARD: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy)]
 pub(super) struct OwnedProcess {
     pub(super) pid: u32,
+    /// 本次启动实际传给 Harness 的端口；桥接调用不能依赖设置读回时序。
+    pub(super) port: u16,
     /// Windows 进程句柄（原始 HANDLE 转 usize 存储，避免 `*mut c_void` 非 Send）。
     /// 只在 Windows 存在；Unix 无句柄概念。
     #[cfg(windows)]
@@ -50,20 +52,20 @@ fn owned_process_lock() -> &'static Mutex<Option<OwnedProcess>> {
 
 /// 记录新持有的 Harness 根进程（Unix，启动成功后调用）。
 #[cfg(not(windows))]
-pub(super) fn set_owned_process(pid: u32) {
+pub(super) fn set_owned_process(pid: u32, port: u16) {
     let mut guard = owned_process_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    *guard = Some(OwnedProcess { pid });
+    *guard = Some(OwnedProcess { pid, port });
 }
 
 /// 若调用方 owns 该进程（Windows 额外存句柄），记录之。
 #[cfg(windows)]
-pub(super) fn set_owned_process_with_handle(pid: u32, handle: usize) {
+pub(super) fn set_owned_process_with_handle(pid: u32, port: u16, handle: usize) {
     let mut guard = owned_process_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    *guard = Some(OwnedProcess { pid, handle });
+    *guard = Some(OwnedProcess { pid, port, handle });
 }
 
 /// 原子取出持有的进程（PID+句柄一起）。取走者负责关闭 Windows 句柄；
@@ -145,6 +147,18 @@ pub fn has_owned_process() -> bool {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .is_some()
+}
+
+fn owned_port_or(owned: &Option<OwnedProcess>, fallback: u16) -> u16 {
+    owned.as_ref().map_or(fallback, |process| process.port)
+}
+
+/// 活跃服务地址以当前进程登记为准；未启动时才读取配置端口。
+pub fn active_port_or(fallback: u16) -> u16 {
+    let guard = owned_process_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    owned_port_or(&guard, fallback)
 }
 
 /// 处理「持有的 dsh 进程退出」这一事实（由退出监视线程与健康检查 tick 共用）：
@@ -515,11 +529,11 @@ mod tests {
     /// 构造一个测试用 `OwnedProcess`（跨平台处理 Windows 句柄字段）。
     #[cfg(windows)]
     fn test_owned(pid: u32) -> OwnedProcess {
-        OwnedProcess { pid, handle: 0 }
+        OwnedProcess { pid, port: 34581, handle: 0 }
     }
     #[cfg(not(windows))]
     fn test_owned(pid: u32) -> OwnedProcess {
-        OwnedProcess { pid }
+        OwnedProcess { pid, port: 34581 }
     }
 
     /// 退出监视线程只能清掉「与自己 PID 匹配」的登记，不许误清刚启动的新进程，
@@ -541,6 +555,15 @@ mod tests {
         // 幂等：已清空后再次取出返回 None
         let mut slot: Option<OwnedProcess> = None;
         assert!(take_owned_process_if_matching(&mut slot, 42).is_none());
+    }
+
+    #[test]
+    fn owned_process_port_overrides_stale_setting_only_while_owned() {
+        let mut slot = Some(test_owned(42));
+        slot.as_mut().unwrap().port = 34582;
+        assert_eq!(owned_port_or(&slot, 34581), 34582);
+        assert!(take_owned_process_if_matching(&mut slot, 42).is_some());
+        assert_eq!(owned_port_or(&slot, 34581), 34581);
     }
 
     /// 退出载荷保留退出码（含 0），无法取得时显式序列化为 null。
