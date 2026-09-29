@@ -19,7 +19,7 @@ class O4Stage2Contract(unittest.TestCase):
     def test_frozen_plugin_preset(self):
         presets = json.loads((ROOT / "src-tauri/resources/preset-plugins.json").read_text())
         by_id = {item["id"]: item for item in presets}
-        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.32")
+        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.37")
         self.assertTrue(by_id["hanamesh-core"]["defaultChecked"])
         self.assertEqual(by_id["dsh-plugin-tether"]["spec"], "dsh-plugin-tether@0.1.14")
         self.assertEqual(
@@ -66,16 +66,16 @@ class O4Stage2Contract(unittest.TestCase):
         bundle = core["bundled"]
         expected = {
             "hanamesh-core": (
-                "hanamesh-core-0.2.0-rc.32.tgz",
-                "73d28bb031e9bc1102481e5780788a3f3a7d1d77187207eaf4a5bdc62a3e7022",
+                "hanamesh-core-0.2.0-rc.37.tgz",
+                "c1906146e61863bb4cf3dbdc98f6591cf7c9313ac58fa9eabe0f21297023913f",
             ),
             "hanamesh-usage": (
-                "hanamesh-usage-0.2.0-rc.7.tgz",
-                "ced64f4634a7261bd4cacd823efafc1f14d1fd1fbc1408406a8435535f9038bd",
+                "hanamesh-usage-0.2.0-rc.9.tgz",
+                "57733078cffecd546e6d970a23882fc8b21120f41c8022e0cdeb9eae3560881f",
             ),
             "@hanamesh/dsh-app-host": (
-                "hanamesh-dsh-app-host-0.1.0-rc.32.tgz",
-                "40fc5d2aab0845ae7922669d9378337a2399fae65c629405002a8cb2887867e8",
+                "hanamesh-dsh-app-host-0.1.0-rc.35.tgz",
+                "3a4f272385edcc32bfc7d24066b5f51e345bce5d2d7940bab782fb1c5b46591a",
             ),
             "@hanamesh/lib-provision": (
                 "hanamesh-lib-provision-0.1.0-rc.1.tgz",
@@ -116,7 +116,10 @@ class O4Stage2Contract(unittest.TestCase):
 
         core_pkg = package_json(expected["hanamesh-core"][0])
         usage_pkg = package_json(expected["hanamesh-usage"][0])
+        app_host_pkg = package_json(expected["@hanamesh/dsh-app-host"][0])
         zod_pkg = package_json(expected["zod"][0])
+        self.assertEqual(core_pkg["dependencies"]["hanamesh-usage"], usage_pkg["version"])
+        self.assertEqual(core_pkg["dependencies"]["@hanamesh/dsh-app-host"], app_host_pkg["version"])
         self.assertEqual(core_pkg["peerDependencies"]["zod"], zod_pkg["version"])
         self.assertEqual(usage_pkg["peerDependencies"]["zod"], zod_pkg["version"])
 
