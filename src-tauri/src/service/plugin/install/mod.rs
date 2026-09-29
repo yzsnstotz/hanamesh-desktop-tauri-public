@@ -67,6 +67,7 @@ mod spec;
 
 // 子模块对外 API：plugin 兄弟模块（verify / internal 等）与安装编排共用
 pub(crate) use env::build_plugin_envs;
+pub(crate) use offline::reconcile_bundled_profile;
 pub(crate) use pnpm::{
     bundled_pnpm_major, harness_prefer_bundled_pnpm, pnpm_major_version_at, profile_store_base_dir,
     profile_store_major,
@@ -410,6 +411,7 @@ async fn install_with_cancel(
     // DSH 会把传入的相对主 tgz 参数锚定为绝对路径后写进 package.json / lock importer。
     // 安装完成且产物核验通过后规范回 profile 相对值，使 profile 可独立克隆或移动。
     offline::finalize_bundled_specs(app_handle, &offline_direct_dependencies)?;
+    offline::reconcile_bundled_profile(app_handle)?;
 
     // Windows 极简模式专项修复
     if ids.iter().any(|id| id == "dsh-win-terminal-inspector") {

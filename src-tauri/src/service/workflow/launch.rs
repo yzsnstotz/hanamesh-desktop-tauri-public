@@ -389,6 +389,9 @@ pub async fn launch(app_handle: tauri::AppHandle) -> Result<(), String> {
     if let Err(e) = crate::service::profile::ensure_active_profile_core_bundles(&app_handle) {
         log::warn!("ensure active profile core bundles failed: {e}");
     }
+    if let Err(e) = crate::service::plugin::reconcile_bundled_profile(&app_handle) {
+        log::warn!("reconcile bundled suite profile failed: {e}");
+    }
 
     // 安全模式：安全档案的契约是「只加载 web 模板核心 bundles、不带任何用户插件」，
     // 但档案目录一旦存在就绝不重建（用户可能反复进出安全模式），而内置插件自愈与

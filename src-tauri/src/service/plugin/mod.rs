@@ -50,6 +50,7 @@ pub(crate) use crate::service::profile::ensure_profile_pnpm_policy;
 pub use cancel::cancel;
 pub(crate) use install::harness_prefer_bundled_pnpm;
 pub(crate) use install::profile_store_base_dir;
+pub(crate) use install::reconcile_bundled_profile;
 pub(crate) use install::uninstall_deprecated_plugins;
 pub use install::{install, remove, update};
 pub(crate) use installed::{ensure_profile_npmrc, installed_name, list_installed, profile_dir};

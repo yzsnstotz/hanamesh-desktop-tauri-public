@@ -5,7 +5,7 @@
 
 use serde_yaml::{Mapping, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -440,6 +440,92 @@ pub(super) fn merge_support_dependencies(
         .map_err(|error| format!("BUNDLED_PLUGIN_MANIFEST_RENDER_FAILED: {error}"))
 }
 
+/// DSH 的 `plugin add` 会把旧 profile 的根依赖中带 `dsh.bundle` 的包重新追加
+/// 到 bundles。HanaMesh Core 已在自己的 bundle patch 里加载 override 插件；
+/// 同时作为根 bundle 加载会产生重复 loader id。只清除当前已启用套件所拥有的
+/// override/support bundle，保留根依赖及其它用户 bundle。
+pub(super) fn remove_bundled_override_root_entries(
+    content: &str,
+    suites: &[BundledPluginInfo],
+) -> Result<String, String> {
+    if suites.is_empty() {
+        return Ok(content.to_string());
+    }
+    let mut manifest: serde_json::Value = serde_json::from_str(content)
+        .map_err(|error| format!("BUNDLED_PLUGIN_MANIFEST_INVALID_JSON: {error}"))?;
+    let active_suites: Vec<_> = suites
+        .iter()
+        .filter(|suite| {
+            manifest
+                .get("dependencies")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|dependencies| dependencies.contains_key(&suite.package))
+                && manifest
+                    .pointer("/dsh/profile/bundles")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|bundles| {
+                        bundles
+                            .iter()
+                            .any(|name| name.as_str() == Some(suite.package.as_str()))
+                    })
+        })
+        .collect();
+    let owned: HashSet<&str> = active_suites
+        .iter()
+        .flat_map(|suite| {
+            suite
+                .overrides
+                .keys()
+                .chain(suite.support_dependencies.keys())
+                .map(String::as_str)
+        })
+        .collect();
+    if owned.is_empty() {
+        return Ok(content.to_string());
+    }
+    let Some(bundles) = manifest
+        .pointer_mut("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Ok(content.to_string());
+    };
+    let before = bundles.len();
+    bundles.retain(|name| name.as_str().is_none_or(|name| !owned.contains(name)));
+    if bundles.len() == before {
+        return Ok(content.to_string());
+    }
+    serde_json::to_string_pretty(&manifest)
+        .map(|rendered| format!("{rendered}\n"))
+        .map_err(|error| format!("BUNDLED_PLUGIN_MANIFEST_RENDER_FAILED: {error}"))
+}
+
+pub(crate) fn reconcile_bundled_profile(app_handle: &AppHandle) -> Result<(), String> {
+    let suites: Vec<_> = crate::service::plugin::preset::load_presets(app_handle)
+        .into_iter()
+        .filter_map(|preset| preset.bundled)
+        .collect();
+    if suites.is_empty() {
+        return Ok(());
+    }
+    let path = profile_dir(app_handle).join("package.json");
+    let content = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "BUNDLED_PLUGIN_MANIFEST_READ_FAILED: {}: {error}",
+                path.display(),
+            ))
+        }
+    };
+    let rendered = remove_bundled_override_root_entries(&content, &suites)?;
+    if rendered != content {
+        write_manifest_atomically(&path, &rendered)?;
+        log::info!("Removed duplicate bundled suite entries from active profile");
+    }
+    Ok(())
+}
+
 /// 删除仍与本闭包写入值完全一致的根支持依赖；用户改写过的值不动。
 pub(super) fn remove_support_dependencies(
     content: &str,
@@ -769,6 +855,72 @@ mod tests {
             "file:./.hanamesh-bundles/core.tgz",
         );
         assert!(bundled_profile_spec("../core.tgz").is_err());
+    }
+
+    #[test]
+    fn upgrading_core_does_not_load_its_app_host_twice_from_a_legacy_profile() {
+        let suite = BundledPluginInfo {
+            package: "hanamesh-core".to_string(),
+            artifact: "core.tgz".to_string(),
+            sha256: "0".repeat(64),
+            overrides: HashMap::from([(
+                "@hanamesh/dsh-app-host".to_string(),
+                BundledArtifactInfo {
+                    artifact: "app-host.tgz".to_string(),
+                    sha256: "0".repeat(64),
+                },
+            )]),
+            support_dependencies: HashMap::new(),
+        };
+        let before = serde_json::json!({
+            "dependencies": {
+                "hanamesh-core": "file:./.hanamesh-bundles/core.tgz",
+                "@hanamesh/dsh-app-host": "file:./.hanamesh-bundles/app-host.tgz"
+            },
+            "dsh": {"profile": {"bundles": [
+                "@deepseek-ai/dsh-base", "hanamesh-core",
+                "@hanamesh/app-vibe-trading", "@hanamesh/dsh-app-host"
+            ]}}
+        });
+        let rendered = remove_bundled_override_root_entries(&before.to_string(), &[suite.clone()])
+            .unwrap();
+        let after: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(
+            after["dsh"]["profile"]["bundles"],
+            serde_json::json!([
+                "@deepseek-ai/dsh-base", "hanamesh-core", "@hanamesh/app-vibe-trading"
+            ])
+        );
+        assert_eq!(after["dependencies"], before["dependencies"]);
+        assert_eq!(
+            remove_bundled_override_root_entries(&rendered, &[suite]).unwrap(),
+            rendered,
+        );
+    }
+
+    #[test]
+    fn standalone_app_host_is_preserved_when_core_is_not_an_active_bundle() {
+        let suite = BundledPluginInfo {
+            package: "hanamesh-core".to_string(),
+            artifact: "core.tgz".to_string(),
+            sha256: "0".repeat(64),
+            overrides: HashMap::from([(
+                "@hanamesh/dsh-app-host".to_string(),
+                BundledArtifactInfo {
+                    artifact: "app-host.tgz".to_string(),
+                    sha256: "0".repeat(64),
+                },
+            )]),
+            support_dependencies: HashMap::new(),
+        };
+        let before = serde_json::json!({
+            "dependencies": {"@hanamesh/dsh-app-host": "0.1.0-rc.36"},
+            "dsh": {"profile": {"bundles": ["@hanamesh/dsh-app-host"]}}
+        });
+        assert_eq!(
+            remove_bundled_override_root_entries(&before.to_string(), &[suite]).unwrap(),
+            before.to_string(),
+        );
     }
 
     #[test]
