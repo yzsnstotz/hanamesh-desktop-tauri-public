@@ -1172,6 +1172,9 @@ mod tests {
         assert!(outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz")));
         assert!(outdated(Some("0.2.0-rc.45")));
         assert!(!outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.46.tgz")));
+        assert!(!outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.47.tgz")));
+        assert!(!outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.48.tgz")));
+        assert!(!outdated(Some("0.2.0-rc.48")));
 
         let profile = std::env::temp_dir().join(format!(
             "hanamesh-shipped-suite-test-{}",

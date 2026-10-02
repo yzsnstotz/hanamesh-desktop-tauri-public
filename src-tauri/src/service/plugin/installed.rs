@@ -75,12 +75,13 @@ pub(crate) fn installed_specs(app_handle: &AppHandle) -> HashMap<String, String>
         .unwrap_or_default()
 }
 
-/// 随包闭包预设是否已过期：包已装在 profile 里，但其 spec 不再指向本版本随包的
-/// 稳定副本（`file:./.hanamesh-bundles/<artifact>`）。应用升级换了随包 tgz 后，旧
-/// profile 仍钉着上一版；此时它不能再算「已安装」，否则首启向导只显示「Installed」
-/// 而没有任何升级入口（2026-09-21 rc.4 → rc.5 实测）。把它报成 `outdated`，向导
+/// 随包闭包预设是否已过期：profile 中已装版本**低于**本版随包版本。
+///
+/// 应用升级换了随包 tgz 后，旧 profile 仍钉着上一版；此时报成 `outdated`，向导
 /// 重新给出安装项，走同一条随包安装流程即为原地升级（deviceId 等 storage-domain
-/// 数据不动）。非随包预设（registry/git spec）永不判过期。
+/// 数据不动）。同版或更新版本（例如另行装上的更高 rc）不算过期，避免向导把降级
+/// 标成「Update」并默认勾选。版本取自随包 `file:` spec 的文件名或 registry 精确
+/// 版本；无法解析的 spec 不建议覆盖并记日志。非随包预设永不判过期。
 pub(crate) fn bundled_preset_outdated(
     specs: &HashMap<String, String>,
     preset: &PreinstallPluginInfo,
@@ -88,13 +89,49 @@ pub(crate) fn bundled_preset_outdated(
     let Some(bundled) = preset.bundled.as_ref() else {
         return false;
     };
-    let Some(actual) = specs.get(installed_name(preset)) else {
+    let package = installed_name(preset);
+    let Some(actual) = specs.get(package) else {
         return false;
     };
-    match super::install::offline::bundled_profile_spec(&bundled.artifact) {
-        Ok(expected) => actual != &expected,
-        Err(_) => false,
+    let Some(shipped) = shipped_version(preset) else {
+        log::warn!(
+            "bundled preset {} has no parsable version in spec {:?}; not offering an update",
+            preset.id,
+            preset.spec,
+        );
+        return false;
+    };
+    if let Ok(expected) = super::install::offline::bundled_profile_spec(&bundled.artifact) {
+        if actual == &expected {
+            return false;
+        }
     }
+    match installed_spec_version(package, actual) {
+        Some(installed) => installed < shipped,
+        None => {
+            log::warn!(
+                "installed {package} spec {actual:?} has no parsable version; keeping it and not offering bundled {shipped}"
+            );
+            false
+        }
+    }
+}
+
+fn shipped_version(preset: &PreinstallPluginInfo) -> Option<semver::Version> {
+    let (_, version) = preset.spec.rsplit_once('@')?;
+    semver::Version::parse(version).ok()
+}
+
+/// 从 profile 依赖 spec 解析已装版本：`file:` tgz（`npm pack` 文件名
+/// `<包名去@、/换->-<版本>.tgz`）或 registry 精确版本；其他形式返回 None。
+fn installed_spec_version(package: &str, spec: &str) -> Option<semver::Version> {
+    if let Some(path) = spec.strip_prefix("file:") {
+        let file = path.rsplit(['/', '\\']).next()?;
+        let stem = file.strip_suffix(".tgz")?;
+        let prefix = format!("{}-", package.trim_start_matches('@').replace('/', "-"));
+        return semver::Version::parse(stem.strip_prefix(&prefix)?).ok();
+    }
+    semver::Version::parse(spec).ok()
 }
 
 /// 插件是否仍被 profile 清单（`dependencies` / `dsh.profile.bundles`）引用。
@@ -372,5 +409,62 @@ mod tests {
         };
         specs.insert("hanamesh-core".to_string(), "0.2.0-rc.1".to_string());
         assert!(!bundled_preset_outdated(&specs, &registry));
+    }
+
+    #[test]
+    fn bundled_preset_never_offers_a_downgrade_over_a_newer_or_unknown_core() {
+        use super::super::preset::BundledPluginInfo;
+        let preset = PreinstallPluginInfo {
+            id: "hanamesh-core".into(),
+            spec: "hanamesh-core@0.2.0-rc.46".into(),
+            package: None,
+            bundled: Some(BundledPluginInfo {
+                package: "hanamesh-core".into(),
+                artifact: "hanamesh-core-0.2.0-rc.46.tgz".into(),
+                sha256: "0".repeat(64),
+                overrides: Default::default(),
+                support_dependencies: Default::default(),
+            }),
+            name: "HanaMesh Core".into(),
+            description: String::new(),
+            repo_url: String::new(),
+            recommended: false,
+            fix: false,
+            default_checked: true,
+            win_only: false,
+            internal: false,
+        };
+        let outdated = |spec: &str| {
+            let specs = HashMap::from([("hanamesh-core".to_string(), spec.to_string())]);
+            bundled_preset_outdated(&specs, &preset)
+        };
+        for older in [
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz",
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.9.tgz",
+            "file:/old/profile/.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz",
+            "0.2.0-rc.45",
+            "0.1.9",
+        ] {
+            assert!(outdated(older), "{older} should be offered the bundled upgrade");
+        }
+        for current_or_newer in [
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.46.tgz",
+            "0.2.0-rc.46",
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.47.tgz",
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.48.tgz",
+            "0.2.0-rc.48",
+            "0.2.0",
+        ] {
+            assert!(!outdated(current_or_newer), "{current_or_newer} must not be downgraded");
+        }
+        for unknown in [
+            "^0.2.0-rc.40",
+            "latest",
+            "github:yzsnstotz/hanamesh-core",
+            "file:./vendor/core.tgz",
+            "file:./.hanamesh-bundles/other-plugin-0.2.0-rc.1.tgz",
+        ] {
+            assert!(!outdated(unknown), "{unknown} must be kept, not overwritten");
+        }
     }
 }
