@@ -19,7 +19,7 @@ class O4Stage2Contract(unittest.TestCase):
     def test_frozen_plugin_preset(self):
         presets = json.loads((ROOT / "src-tauri/resources/preset-plugins.json").read_text())
         by_id = {item["id"]: item for item in presets}
-        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.38")
+        self.assertEqual(by_id["hanamesh-core"]["spec"], "hanamesh-core@0.2.0-rc.46")
         self.assertTrue(by_id["hanamesh-core"]["defaultChecked"])
         self.assertEqual(by_id["dsh-plugin-tether"]["spec"], "dsh-plugin-tether@0.1.14")
         self.assertEqual(
@@ -66,16 +66,16 @@ class O4Stage2Contract(unittest.TestCase):
         bundle = core["bundled"]
         expected = {
             "hanamesh-core": (
-                "hanamesh-core-0.2.0-rc.38.tgz",
-                "fba4b67bbb39f83eee3d78b0c8acfcc31761292341cceaefa28d7e10ffff6059",
+                "hanamesh-core-0.2.0-rc.46.tgz",
+                "829999514a61d4db3b54416479f25f744ac811a433fc44f1b10fe0deb0d3f416",
             ),
             "hanamesh-usage": (
-                "hanamesh-usage-0.2.0-rc.9.tgz",
-                "57733078cffecd546e6d970a23882fc8b21120f41c8022e0cdeb9eae3560881f",
+                "hanamesh-usage-0.2.0-rc.10.tgz",
+                "c69c97a93eb5ad167b60a8ec0000a954e809f291879992b9eb24078d7756864e",
             ),
             "@hanamesh/dsh-app-host": (
-                "hanamesh-dsh-app-host-0.1.0-rc.36.tgz",
-                "4e7f6b137a5ffa1b1a71420f384bb4112bcb94e6f1ea12d18fff1ac75f8e5009",
+                "hanamesh-dsh-app-host-0.1.0-rc.41.tgz",
+                "457b0c9690776d6762e374453f64780fcca9529b730ab506b45766055bb37134",
             ),
             "@hanamesh/lib-provision": (
                 "hanamesh-lib-provision-0.1.0-rc.1.tgz",

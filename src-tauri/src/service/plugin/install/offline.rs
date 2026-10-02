@@ -1149,4 +1149,70 @@ mod tests {
             "file:/old/profile/other.tgz"
         );
     }
+
+    #[test]
+    fn shipped_suite_upgrades_old_profiles_and_materializes_the_frozen_closure() {
+        use crate::service::plugin::installed::bundled_preset_outdated;
+        use crate::service::plugin::preset::PreinstallPluginInfo;
+        let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let presets: Vec<PreinstallPluginInfo> = serde_json::from_str(
+            &std::fs::read_to_string(resources.join("preset-plugins.json")).unwrap(),
+        )
+        .unwrap();
+        let core = presets.iter().find(|p| p.id == "hanamesh-core").unwrap();
+        let bundle = core.bundled.as_ref().unwrap();
+
+        let outdated = |spec: Option<&str>| {
+            let specs: HashMap<String, String> = spec
+                .map(|spec| HashMap::from([("hanamesh-core".to_string(), spec.to_string())]))
+                .unwrap_or_default();
+            bundled_preset_outdated(&specs, core)
+        };
+        assert!(!outdated(None));
+        assert!(outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz")));
+        assert!(outdated(Some("0.2.0-rc.45")));
+        assert!(!outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.46.tgz")));
+
+        let profile = std::env::temp_dir().join(format!(
+            "hanamesh-shipped-suite-test-{}",
+            std::process::id(),
+        ));
+        std::fs::remove_dir_all(&profile).ok();
+        let prepared = prepare_bundled_install_at(&resources, &profile, bundle).unwrap();
+        assert_eq!(
+            prepared.spec,
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.46.tgz"
+        );
+        let expected_overrides = HashMap::from([
+            (
+                "hanamesh-usage".to_string(),
+                "file:./.hanamesh-bundles/hanamesh-usage-0.2.0-rc.10.tgz".to_string(),
+            ),
+            (
+                "@hanamesh/dsh-app-host".to_string(),
+                "file:./.hanamesh-bundles/hanamesh-dsh-app-host-0.1.0-rc.41.tgz".to_string(),
+            ),
+            (
+                "@hanamesh/lib-provision".to_string(),
+                "file:./.hanamesh-bundles/hanamesh-lib-provision-0.1.0-rc.1.tgz".to_string(),
+            ),
+            (
+                "zod".to_string(),
+                "file:./.hanamesh-bundles/zod-4.5.4.tgz".to_string(),
+            ),
+        ]);
+        assert_eq!(prepared.overrides, expected_overrides);
+        assert_eq!(
+            prepared.support_dependencies.keys().collect::<HashSet<_>>(),
+            HashSet::from([&"@hanamesh/lib-provision".to_string(), &"zod".to_string()])
+        );
+        for artifact in [
+            "hanamesh-core-0.2.0-rc.46.tgz",
+            "hanamesh-usage-0.2.0-rc.10.tgz",
+            "hanamesh-dsh-app-host-0.1.0-rc.41.tgz",
+        ] {
+            assert!(profile.join(".hanamesh-bundles").join(artifact).is_file());
+        }
+        std::fs::remove_dir_all(profile).ok();
+    }
 }
