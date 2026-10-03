@@ -360,7 +360,8 @@ fn pnpm_launcher_names(platform: &str) -> Result<&'static [&'static str], String
 }
 
 fn sync_app_host_pnpm_launchers(
-    source_dir: &Path,
+    app_dir: &Path,
+    public_bin_dir: &Path,
     node: &Path,
     platform: &str,
     store_dir: Option<&str>,
@@ -369,22 +370,11 @@ fn sync_app_host_pnpm_launchers(
         "HANAMESH_PNPM_LAUNCHER_FAILED: nodeBinary has no parent directory".to_string()
     })?;
     for name in pnpm_launcher_names(platform)? {
-        let source = source_dir.join(name);
         let destination = destination_dir.join(name);
-        std::fs::copy(&source, &destination).map_err(|error| {
-            format!(
-                "HANAMESH_PNPM_LAUNCHER_FAILED: {} -> {}: {error}",
-                source.display(),
-                destination.display()
-            )
-        })?;
+        let mut launcher =
+            crate::service::cli::build_private_pnpm_launcher(app_dir, public_bin_dir, name)
+                .ok_or_else(|| format!("HANAMESH_PNPM_LAUNCHER_FAILED: unknown launcher {name}"))?;
         if let Some(store_dir) = store_dir {
-            let original = std::fs::read_to_string(&destination).map_err(|error| {
-                format!(
-                    "HANAMESH_PNPM_LAUNCHER_FAILED: read {}: {error}",
-                    destination.display()
-                )
-            })?;
             let quoted = match *name {
                 "pnpm" => format!("'{}'", store_dir.replace('\'', "'\\''")),
                 "pnpm.cmd" => store_dir.replace('%', "%%"),
@@ -403,20 +393,26 @@ fn sync_app_host_pnpm_launchers(
                 ),
                 _ => unreachable!("launcher names are platform controlled"),
             };
-            let updated = if *name == "pnpm" {
-                original
+            launcher = if *name == "pnpm" {
+                launcher
                     .split_once('\n')
                     .map(|(shebang, body)| format!("{shebang}\n{prefix}{body}"))
-                    .unwrap_or_else(|| format!("{prefix}{original}"))
+                    .unwrap_or_else(|| format!("{prefix}{launcher}"))
             } else {
-                format!("{prefix}{original}")
+                format!("{prefix}{launcher}")
             };
-            std::fs::write(&destination, updated).map_err(|error| {
-                format!(
-                    "HANAMESH_PNPM_LAUNCHER_FAILED: write {}: {error}",
-                    destination.display()
-                )
-            })?;
+        }
+        write_text_atomically(&destination, &launcher, "HANAMESH_PNPM_LAUNCHER_FAILED")?;
+        #[cfg(unix)]
+        if *name == "pnpm" {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o755))
+                .map_err(|error| {
+                    format!(
+                        "HANAMESH_PNPM_LAUNCHER_FAILED: chmod {}: {error}",
+                        destination.display()
+                    )
+                })?;
         }
     }
     Ok(())
@@ -499,6 +495,7 @@ pub fn write_if_installed(
     let store_dir = crate::service::plugin::profile_store_base_dir(app);
     sync_profile_registry(&profile, &settings)?;
     sync_app_host_pnpm_launchers(
+        &crate::config::get_base_dir(app),
         &crate::service::cli::get_bin_dir(app),
         node,
         std::env::consts::OS,
@@ -816,16 +813,18 @@ hanamesh:
                 .unwrap()
                 .as_nanos()
         ));
-        let source = root.join("source");
+        let app_dir = root.join("app data");
+        let public_bin = root.join("public bin");
         let runtime_bin = root.join("runtime/bin");
-        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::create_dir_all(&public_bin).unwrap();
         std::fs::create_dir_all(&runtime_bin).unwrap();
-        std::fs::write(source.join("pnpm"), "#!/bin/sh\nowned shim").unwrap();
         let node = runtime_bin.join("node");
         std::fs::write(&node, "node").unwrap();
 
         sync_app_host_pnpm_launchers(
-            &source,
+            &app_dir,
+            &public_bin,
             &node,
             "macos",
             Some("/tmp/Hana Mesh 用户/pnpm/store"),
@@ -834,7 +833,151 @@ hanamesh:
         let launcher = std::fs::read_to_string(runtime_bin.join("pnpm")).unwrap();
         assert!(launcher.starts_with("#!/bin/sh\nexport PNPM_CONFIG_STORE_DIR="));
         assert!(launcher.contains("'/tmp/Hana Mesh 用户/pnpm/store'"));
-        assert!(launcher.ends_with("owned shim"));
+        assert!(launcher.contains("dependencies/pnpm/bin/pnpm.cjs"));
+        assert!(launcher.contains("PUBLIC_BIN_DIR="));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn app_host_pnpm_launcher_survives_cli_off_cold_restart() {
+        let root = std::env::temp_dir().join(format!(
+            "hanamesh-app-host-cli-off-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let app_dir = root.join("app data");
+        let runtime_bin = root.join("runtime/bin");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::create_dir_all(&runtime_bin).unwrap();
+        let node = runtime_bin.join("node");
+        std::fs::write(&node, "node").unwrap();
+
+        // No public CLI shim exists: the CLI-off setting removes it before cold restart.
+        for _ in 0..2 {
+            sync_app_host_pnpm_launchers(&app_dir, &root.join("public bin"), &node, "macos", None)
+                .unwrap();
+            let launcher = std::fs::read_to_string(runtime_bin.join("pnpm")).unwrap();
+            assert!(launcher.contains("dependencies/pnpm/bin/pnpm.cjs"));
+            assert!(launcher.contains("DSH_PNPM"));
+        }
+        assert!(!app_dir.join("pnpm").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_pnpm_launcher_preserves_user_and_bundled_selection_across_cli_toggle() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let root = std::env::temp_dir().join(format!(
+            "hanamesh-private-pnpm-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let app_dir = root.join("app O'Brien data");
+        let public_bin = root.join("public CLI bin");
+        let user_bin = root.join("user pnpm bin");
+        let runtime_bin = root.join("runtime/bin");
+        for dir in [&app_dir, &public_bin, &user_bin, &runtime_bin] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let bundled = app_dir.join("dependencies/pnpm/bin/pnpm.cjs");
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::write(&bundled, "bundled fixture").unwrap();
+        let node = runtime_bin.join("node");
+        std::fs::write(&node, "#!/bin/sh\nprintf 'BUNDLED:%s\\n' \"$2\"\n").unwrap();
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let public = public_bin.join("pnpm");
+        let user = user_bin.join("pnpm");
+        std::fs::write(&public, "#!/bin/sh\nprintf 'PUBLIC\\n'\n").unwrap();
+        std::fs::write(&user, "#!/bin/sh\nprintf 'USER:%s\\n' \"$1\"\n").unwrap();
+        for path in [&public, &user] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let run = |prefer_bundled: bool| {
+            let mut command = Command::new(runtime_bin.join("pnpm"));
+            command
+                .env_clear()
+                .env(
+                    "PATH",
+                    std::env::join_paths([
+                        public_bin.as_path(),
+                        user_bin.as_path(),
+                        Path::new("/usr/bin"),
+                        Path::new("/bin"),
+                    ])
+                    .unwrap(),
+                )
+                .env("DSH_NODE", &node)
+                .arg("--version");
+            if prefer_bundled {
+                command.env("DSH_PREFER_BUNDLED_PNPM", "1");
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+
+        sync_app_host_pnpm_launchers(&app_dir, &public_bin, &node, "macos", None).unwrap();
+        assert_eq!(run(false), "USER:--version\n");
+        assert_eq!(run(true), "BUNDLED:--version\n");
+        std::fs::remove_file(&public).unwrap();
+        std::fs::remove_file(&user).unwrap();
+        sync_app_host_pnpm_launchers(&app_dir, &public_bin, &node, "macos", None).unwrap();
+        assert_eq!(run(false), "BUNDLED:--version\n");
+        assert!(!public.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn private_pnpm_launcher_names_and_store_paths_cover_linux_and_windows() {
+        let root = std::env::temp_dir().join(format!(
+            "hanamesh-private-pnpm-platforms-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let runtime_bin = root.join("runtime/bin");
+        std::fs::create_dir_all(&runtime_bin).unwrap();
+        let node = runtime_bin.join("node");
+        let app_dir = Path::new(r"C:\Users\O'Brien %owner%\Hana Mesh");
+        let public_bin = Path::new(r"C:\Users\O'Brien %owner%\public bin");
+        let store_dir = r"C:\Users\O'Brien %owner%\pnpm store";
+
+        sync_app_host_pnpm_launchers(&app_dir, &public_bin, &node, "linux", Some(store_dir))
+            .unwrap();
+        let sh = std::fs::read_to_string(runtime_bin.join("pnpm")).unwrap();
+        assert!(sh.contains("PUBLIC_BIN_DIR='C:\\Users\\O'\\''Brien %owner%\\public bin'"));
+        assert!(sh
+            .contains("export PNPM_CONFIG_STORE_DIR='C:\\Users\\O'\\''Brien %owner%\\pnpm store'"));
+
+        sync_app_host_pnpm_launchers(&app_dir, &public_bin, &node, "windows", Some(store_dir))
+            .unwrap();
+        let cmd = std::fs::read_to_string(runtime_bin.join("pnpm.cmd")).unwrap();
+        let ps1 = std::fs::read_to_string(runtime_bin.join("pnpm.ps1")).unwrap();
+        assert!(cmd.contains("set \"PUBLIC_PREFIX=C:\\Users\\O'Brien %%owner%%\\public bin\""));
+        assert!(
+            cmd.contains("@set \"PNPM_CONFIG_STORE_DIR=C:\\Users\\O'Brien %%owner%%\\pnpm store\"")
+        );
+        assert!(cmd.contains("\r\n"));
+        assert!(ps1.contains("$publicBinDir = 'C:\\Users\\O''Brien %owner%\\public bin'"));
+        assert!(
+            ps1.contains("$env:PNPM_CONFIG_STORE_DIR = 'C:\\Users\\O''Brien %owner%\\pnpm store'")
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

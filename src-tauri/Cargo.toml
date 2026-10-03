@@ -1,6 +1,6 @@
 [package]
 name = "hanamesh-desktop"
-version = "0.1.0-rc.23"
+version = "0.1.0-rc.24"
 description = "HanaMesh desktop shell for the pinned DeepSeek Harness runtime"
 authors = [ "deepseek-harness-desktop contributors" ]
 edition = "2021"
@@ -18,6 +18,11 @@ crate-type = [
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[features]
+default = []
+# Only the isolated .p06 test bundle enables this. The normal desktop bundle does not.
+p06_native_reentry_guard = []
 
 [dependencies]
 tauri = { version = "2", features = [
@@ -84,6 +89,9 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
   "std",
   "NSObject",
   "NSProcessInfo",
+  "NSArray",
+  "NSString",
+  "NSPathUtilities",
 ] }
 # CGEventTap 直监听：绕开 rdev 0.5.3 在 macOS 上对 KeyPress 事件无条件调
 # TSMGetInputSourceProperty（必须 main queue）导致的 dispatch_assert_queue SIGTRAP。

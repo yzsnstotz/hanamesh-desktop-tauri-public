@@ -15,6 +15,28 @@ mod write;
 
 pub use write::{is_generated_shim, user_dsh_preserved, write_shims};
 
+pub(crate) fn build_private_pnpm_launcher(
+    app_dir: &Path,
+    public_bin_dir: &Path,
+    name: &str,
+) -> Option<String> {
+    match name {
+        "pnpm" => Some(build::build_pnpm_sh_shim_with_exclusion(
+            app_dir,
+            Some(public_bin_dir),
+        )),
+        "pnpm.cmd" => Some(build::build_pnpm_cmd_shim_with_exclusion(
+            app_dir,
+            Some(public_bin_dir),
+        )),
+        "pnpm.ps1" => Some(build::build_pnpm_ps1_shim_with_exclusion(
+            app_dir,
+            Some(public_bin_dir),
+        )),
+        _ => None,
+    }
+}
+
 /// Windows 下 shim 文件名（cmd 为主入口，ps1 供 PowerShell 原生体验）
 #[cfg(windows)]
 pub const SHIM_CMD_NAME: &str = "dsh.cmd";
