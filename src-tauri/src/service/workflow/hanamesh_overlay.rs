@@ -653,7 +653,7 @@ fn relocate_app_host_data_dirs(dsh_home: &Path, data_root: &Path) -> Result<usiz
             "updatedAt".to_string(),
             serde_json::Value::from(unix_millis()),
         );
-        relocations.push((id, existing, expected));
+        relocations.push((id, principal_id, existing, expected));
     }
 
     if relocations.is_empty() {
@@ -667,12 +667,15 @@ fn relocate_app_host_data_dirs(dsh_home: &Path, data_root: &Path) -> Result<usiz
         .and_then(serde_json::Value::as_array_mut)
     {
         let at = unix_millis();
-        for (offset, (instance_id, previous_data_dir, data_dir)) in relocations.iter().enumerate() {
+        for (offset, (instance_id, principal_id, previous_data_dir, data_dir)) in
+            relocations.iter().enumerate()
+        {
             events.push(serde_json::json!({
                 "sequence": sequence + offset as u64,
                 "at": at,
                 "type": "instance.data-dir-relocated",
                 "instanceId": instance_id,
+                "principalId": principal_id,
                 "previousDataDir": previous_data_dir,
                 "dataDir": data_dir.to_string_lossy()
             }));
@@ -757,6 +760,28 @@ mod tests {
         assert_eq!(entries.len(), 1, "exactly one app-host entry");
         assert_eq!(entries[0]["id"], "hanamesh-app-host");
         entries[0]["config"].as_mapping().expect("config mapping")
+    }
+
+    fn assert_app_host_event_journal_valid(snapshot: &serde_json::Value) {
+        let sequence_limit = snapshot["global"]["sequence"]
+            .as_u64()
+            .expect("snapshot sequence");
+        let events = snapshot["global"]["events"]
+            .as_array()
+            .expect("event journal");
+        let mut last_sequence = 0;
+        for event in events {
+            let sequence = event["sequence"].as_u64().expect("event sequence");
+            assert!(
+                sequence > last_sequence && sequence <= sequence_limit,
+                "event sequence must increase and stay within snapshot sequence"
+            );
+            assert!(
+                event["principalId"].as_str().is_some(),
+                "app-host rejects events without principalId"
+            );
+            last_sequence = sequence;
+        }
     }
 
     #[test]
@@ -1155,6 +1180,11 @@ hanamesh:
             snapshot["global"]["instances"][0]["dataDir"],
             expected_dir.to_string_lossy().as_ref()
         );
+        assert_app_host_event_journal_valid(&snapshot);
+        assert_eq!(
+            snapshot["global"]["events"][0]["principalId"],
+            "dsh-browser"
+        );
         assert_eq!(
             std::fs::read_to_string(expected_dir.join("home/session.json")).unwrap(),
             r#"{"session":"old-vibe"}"#
@@ -1223,6 +1253,11 @@ hanamesh:
         assert_eq!(
             snapshot["global"]["instances"][0]["dataDir"],
             expected_dir.to_string_lossy().as_ref()
+        );
+        assert_app_host_event_journal_valid(&snapshot);
+        assert_eq!(
+            snapshot["global"]["events"][0]["principalId"],
+            "dsh-browser"
         );
         assert!(
             !expected_dir.exists(),
