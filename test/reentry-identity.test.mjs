@@ -20,6 +20,6 @@ test('default and featured P06 bundle identities are distinct', () => {
   assert.equal(featured.productName, 'HanaMesh P06 Reentry 2')
 })
 
-test('rc25 version is coherent across package, Cargo and Tauri', () => {
-  assert.equal(readReleaseIdentity(repo).version, '0.1.0-rc.25')
+test('rc26 version is coherent across package, Cargo and Tauri', () => {
+  assert.equal(readReleaseIdentity(repo).version, '0.1.0-rc.26')
 })
