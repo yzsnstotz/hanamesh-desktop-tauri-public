@@ -11,7 +11,7 @@ use objc2_foundation::{
 use tauri::{AppHandle, Manager, Runtime};
 
 const ALLOWED_BASE: &str = "/Volumes/hm-p06-cargo/native-rc24";
-const ISOLATED_IDENTIFIER: &str = "com.hanamesh.desktop.p06";
+const ISOLATED_IDENTIFIER: &str = "com.hanamesh.desktop.p06.reentry2";
 
 struct GuardValues {
     root: PathBuf,
@@ -235,6 +235,7 @@ mod tests {
     #[test]
     fn rejects_tauri_appdata_or_bundle_mismatch() {
         let values = valid();
+        assert_eq!(ISOLATED_IDENTIFIER, "com.hanamesh.desktop.p06.reentry2");
         let app_data = values.foundation_support.join(ISOLATED_IDENTIFIER);
         assert_eq!(
             validate_tauri_values(
@@ -245,6 +246,13 @@ mod tests {
             ),
             Ok(())
         );
+        assert!(validate_tauri_values(
+            &values.root,
+            "com.hanamesh.desktop.p06",
+            &app_data,
+            &values.dsh_home
+        )
+        .is_err());
         assert!(validate_tauri_values(
             &values.root,
             "com.hanamesh.desktop",

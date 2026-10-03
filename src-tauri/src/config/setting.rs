@@ -147,7 +147,12 @@ fn normalize_backup_fields(setting: &mut Setting) {
 
 /// 默认服务端口：debug 构建与生产隔离，避免开发时与已运行的桌面端争用 3080。
 pub fn default_port() -> u16 {
-    if cfg!(debug_assertions) {
+    if cfg!(all(
+        target_os = "macos",
+        feature = "p06_native_reentry_guard"
+    )) {
+        34965
+    } else if cfg!(debug_assertions) {
         DSH_DEV_PORT
     } else {
         DSH_PORT
@@ -339,9 +344,28 @@ pub fn set_dsh_pkg_tag(app_handle: &AppHandle, tag: String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        default_close_action, default_zoom_factor, normalize_close_action, normalize_zoom_factor,
-        preserve_persisted_fields, Setting, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
+        default_close_action, default_port, default_zoom_factor, normalize_close_action,
+        normalize_zoom_factor, preserve_persisted_fields, Setting, ZOOM_FACTOR_MAX,
+        ZOOM_FACTOR_MIN,
     };
+
+    #[cfg(all(target_os = "macos", feature = "p06_native_reentry_guard"))]
+    #[test]
+    fn p06_reentry_first_port_and_fallback_target_are_isolated() {
+        assert_eq!(default_port(), 34965);
+        assert_eq!(Setting::default().port, 34965);
+        assert_eq!(None::<u16>.unwrap_or(default_port()), 34965);
+    }
+
+    #[cfg(not(all(target_os = "macos", feature = "p06_native_reentry_guard")))]
+    #[test]
+    fn default_build_keeps_original_first_port() {
+        assert_eq!(
+            default_port(),
+            if cfg!(debug_assertions) { 34581 } else { 34580 }
+        );
+        assert_eq!(Setting::default().port, default_port());
+    }
 
     #[test]
     fn zoom_factor_defaults_for_legacy_settings() {
