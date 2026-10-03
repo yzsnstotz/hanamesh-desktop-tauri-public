@@ -61,6 +61,11 @@ pub async fn proxy_health_check(port: u16) -> Result<String, String> {
     if !has_owned_process() {
         return Err(not_owned_probe_signal(LAUNCH_GUARD.load(Ordering::SeqCst)).to_string());
     }
+    probe_client_modules_ready(port).await
+}
+
+/// 探测指定端口的客户端模块；调用者须在探测前后核对持有进程代。
+pub(crate) async fn probe_client_modules_ready(port: u16) -> Result<String, String> {
     let client = utils::loopback_http_client(config::HEALTH_CHECK_TIMEOUT)
         .map_err(|e| format!("HARNESS_HEALTH_CLIENT_FAILED: {e}"))?;
     let endpoints = client_probe_endpoints(port).await?;

@@ -20,6 +20,7 @@ fn dsh_log_lock() -> &'static Mutex<()> {
 pub(super) fn loopback_http_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .build()
 }

@@ -337,6 +337,23 @@ async fn post_market_target(port: u16, package_name: &str) -> Result<String, &'s
         .ok_or("failed")
 }
 
+async fn deliver_market_target(
+    process: crate::service::workflow::ActiveProcess,
+    package_name: &str,
+    current_process: impl Fn() -> Option<crate::service::workflow::ActiveProcess>,
+) -> Result<String, &'static str> {
+    if crate::service::workflow::probe_client_modules_ready(process.port)
+        .await
+        .is_err()
+    {
+        return Err("unavailable");
+    }
+    if current_process() != Some(process) {
+        return Err("unavailable");
+    }
+    post_market_target(process.port, package_name).await
+}
+
 #[tauri::command]
 pub async fn retry_hanamesh_market_target(
     app: AppHandle,
@@ -354,7 +371,7 @@ pub async fn retry_hanamesh_market_target(
     };
     state.set_market_status(snapshot.revision, "sending");
     emit_market_status(&app, &state);
-    match post_market_target(process.port, &package_name).await {
+    match deliver_market_target(process, &package_name, delivery_process).await {
         Ok(receipt_package) => {
             if let Some(current) = delivery_process() {
                 if !state.confirm_market_target_from_process(
@@ -378,13 +395,128 @@ pub async fn retry_hanamesh_market_target(
 #[cfg(test)]
 mod tests {
     use super::{
-        classify, delivery_process_from, is_market_attempt, post_market_target, DeepLinkAction,
-        DeepLinkState,
+        classify, deliver_market_target, delivery_process_from, is_market_attempt,
+        post_market_target, DeepLinkAction, DeepLinkState,
     };
     use crate::service::workflow::{status::Status, ActiveProcess};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    };
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[derive(Default)]
+    struct ProbeRequests {
+        root: AtomicUsize,
+        module: AtomicUsize,
+        target_post: AtomicUsize,
+    }
+
+    async fn market_probe_server(
+        module_ready: bool,
+        switch_to: Option<(Arc<Mutex<Option<ActiveProcess>>>, ActiveProcess)>,
+    ) -> (u16, Arc<ProbeRequests>, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let requests = Arc::new(ProbeRequests::default());
+        let recorded = Arc::clone(&requests);
+        let server = tokio::spawn(async move {
+            while let Ok(Ok((mut stream, _))) =
+                tokio::time::timeout(Duration::from_millis(350), listener.accept()).await
+            {
+                let mut request = [0; 8192];
+                let count = stream.read(&mut request).await.expect("read");
+                let first_line = String::from_utf8_lossy(&request[..count]);
+                let (status, body) = if first_line.starts_with("GET / HTTP/1.1") {
+                    recorded.root.fetch_add(1, Ordering::SeqCst);
+                    (
+                        "200 OK",
+                        r#"<script>globalThis["__DSH_BOOT__"] = {"entries":[{"url":"/plugins/test/client.js"}]}</script>"#,
+                    )
+                } else if first_line.starts_with("GET /plugins/test/client.js HTTP/1.1") {
+                    recorded.module.fetch_add(1, Ordering::SeqCst);
+                    if let Some((current, next)) = &switch_to {
+                        *current.lock().expect("process lock") = Some(*next);
+                    }
+                    if module_ready {
+                        ("200 OK", "export const clientReady = true;")
+                    } else {
+                        ("404 Not Found", "module not ready")
+                    }
+                } else if first_line.starts_with("POST /hanamesh/library/target HTTP/1.1") {
+                    recorded.target_post.fetch_add(1, Ordering::SeqCst);
+                    ("202 Accepted", r#"{"packageName":"dsh-pet"}"#)
+                } else {
+                    ("404 Not Found", "unexpected route")
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.expect("write");
+            }
+        });
+        (port, requests, server)
+    }
+
+    #[tokio::test]
+    async fn root_200_with_client_module_unready_keeps_target_and_never_posts() {
+        let (port, requests, server) = market_probe_server(false, None).await;
+        let process = ActiveProcess {
+            pid: 910,
+            port,
+            generation: 11,
+        };
+        let result = deliver_market_target(process, "dsh-pet", || Some(process)).await;
+        server.await.expect("server");
+        assert_eq!(requests.target_post.load(Ordering::SeqCst), 0);
+        assert_eq!(requests.root.load(Ordering::SeqCst), 1);
+        assert_eq!(requests.module.load(Ordering::SeqCst), 1);
+        assert_eq!(result, Err("unavailable"));
+    }
+
+    #[tokio::test]
+    async fn ready_modules_allow_a_same_generation_target_receipt() {
+        let (port, requests, server) = market_probe_server(true, None).await;
+        let process = ActiveProcess {
+            pid: 911,
+            port,
+            generation: 12,
+        };
+        let result = deliver_market_target(process, "dsh-pet", || Some(process)).await;
+        server.await.expect("server");
+        assert_eq!(requests.root.load(Ordering::SeqCst), 1);
+        assert_eq!(requests.module.load(Ordering::SeqCst), 1);
+        assert_eq!(requests.target_post.load(Ordering::SeqCst), 1);
+        assert_eq!(result, Ok("dsh-pet".to_string()));
+    }
+
+    #[tokio::test]
+    async fn process_generation_change_during_probe_never_posts_to_old_port() {
+        let current = Arc::new(Mutex::new(None));
+        let next = ActiveProcess {
+            pid: 913,
+            port: 34991,
+            generation: 14,
+        };
+        let (port, requests, server) =
+            market_probe_server(true, Some((Arc::clone(&current), next))).await;
+        let old = ActiveProcess {
+            pid: 912,
+            port,
+            generation: 13,
+        };
+        *current.lock().expect("process lock") = Some(old);
+        let result =
+            deliver_market_target(old, "dsh-pet", || *current.lock().expect("process lock")).await;
+        server.await.expect("server");
+        assert_eq!(requests.root.load(Ordering::SeqCst), 1);
+        assert_eq!(requests.module.load(Ordering::SeqCst), 1);
+        assert_eq!(requests.target_post.load(Ordering::SeqCst), 0);
+        assert_eq!(result, Err("unavailable"));
+    }
 
     #[test]
     fn accepts_only_the_frozen_bound_shape() {

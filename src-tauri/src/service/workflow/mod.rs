@@ -24,6 +24,7 @@ mod launch;
 mod process;
 mod sweep;
 
+pub(crate) use health::probe_client_modules_ready;
 pub use health::proxy_health_check;
 pub use install::install;
 pub use launch::{launch, restart, start};
