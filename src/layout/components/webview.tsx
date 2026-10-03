@@ -7,6 +7,7 @@ import { useIframePost } from '@/hooks/use-iframe-post'
 import { store } from '@/store'
 import { Recovery } from '@/ui/plugin/recovery'
 import { Iframe } from './iframe'
+import { MarketTargetStatusBar } from './market-target-status'
 import { Navbar } from './navbar'
 import { Setup } from './setup'
 import { PreinstallSetup } from './setup-preinstall'
@@ -34,7 +35,7 @@ export function Webview() {
 
   const [dshStyle] = useDshStyle()
 
-  const { status } = useStore(store.harness)
+  const { status, serviceHealthy } = useStore(store.harness)
   const { recovery } = useStore(store.recovery)
 
   // 2. Iframe 消息通信监听
@@ -71,7 +72,8 @@ export function Webview() {
         onNewChat={() => post({ type: 'dsh://session:new' })}
         onOpenFolder={() => post({ type: 'dsh://workspace:add' })}
       />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
+        <MarketTargetStatusBar serviceHealthy={serviceHealthy} serviceUnavailable={status === 'error'} />
         {renderContent()}
       </div>
     </main>

@@ -7,7 +7,7 @@ use std::fs;
 use std::process::Command;
 #[cfg(windows)]
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
@@ -37,6 +37,7 @@ pub(crate) static LAUNCH_GUARD: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy)]
 pub(super) struct OwnedProcess {
     pub(super) pid: u32,
+    pub(super) generation: u64,
     /// 本次启动实际传给 Harness 的端口；桥接调用不能依赖设置读回时序。
     pub(super) port: u16,
     /// Windows 进程句柄（原始 HANDLE 转 usize 存储，避免 `*mut c_void` 非 Send）。
@@ -44,6 +45,15 @@ pub(super) struct OwnedProcess {
     #[cfg(windows)]
     pub(super) handle: usize,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveProcess {
+    pub pid: u32,
+    pub port: u16,
+    pub generation: u64,
+}
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 fn owned_process_lock() -> &'static Mutex<Option<OwnedProcess>> {
     static OWNED_PROCESS: OnceLock<Mutex<Option<OwnedProcess>>> = OnceLock::new();
@@ -56,7 +66,11 @@ pub(super) fn set_owned_process(pid: u32, port: u16) {
     let mut guard = owned_process_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    *guard = Some(OwnedProcess { pid, port });
+    *guard = Some(OwnedProcess {
+        pid,
+        port,
+        generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+    });
 }
 
 /// 若调用方 owns 该进程（Windows 额外存句柄），记录之。
@@ -65,7 +79,12 @@ pub(super) fn set_owned_process_with_handle(pid: u32, port: u16, handle: usize) 
     let mut guard = owned_process_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    *guard = Some(OwnedProcess { pid, port, handle });
+    *guard = Some(OwnedProcess {
+        pid,
+        port,
+        generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+        handle,
+    });
 }
 
 /// 原子取出持有的进程（PID+句柄一起）。取走者负责关闭 Windows 句柄；
@@ -147,6 +166,18 @@ pub fn has_owned_process() -> bool {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .is_some()
+}
+
+pub fn active_process() -> Option<ActiveProcess> {
+    owned_process_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_ref()
+        .map(|process| ActiveProcess {
+            pid: process.pid,
+            port: process.port,
+            generation: process.generation,
+        })
 }
 
 fn owned_port_or(owned: &Option<OwnedProcess>, fallback: u16) -> u16 {
@@ -529,11 +560,20 @@ mod tests {
     /// 构造一个测试用 `OwnedProcess`（跨平台处理 Windows 句柄字段）。
     #[cfg(windows)]
     fn test_owned(pid: u32) -> OwnedProcess {
-        OwnedProcess { pid, port: 34581, handle: 0 }
+        OwnedProcess {
+            pid,
+            port: 34581,
+            generation: 1,
+            handle: 0,
+        }
     }
     #[cfg(not(windows))]
     fn test_owned(pid: u32) -> OwnedProcess {
-        OwnedProcess { pid, port: 34581 }
+        OwnedProcess {
+            pid,
+            port: 34581,
+            generation: 1,
+        }
     }
 
     /// 退出监视线程只能清掉「与自己 PID 匹配」的登记，不许误清刚启动的新进程，

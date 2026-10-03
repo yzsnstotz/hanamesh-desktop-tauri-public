@@ -1,15 +1,12 @@
-use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::sync::{Mutex, OnceLock};
 
-use tauri::{
-    ipc::Invoke,
-    Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, Wry,
-};
+use tauri::{ipc::Invoke, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, Wry};
 
 // 托盘相关的 tauri 类型只在非 Linux 路径使用：Linux 走 desktop::linux_tray 的
 // KSNI 托盘（见该文件的背景说明），届时这些导入会变成未使用。
@@ -937,6 +934,8 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::desktop::pet_mouse::start_pet_mouse_stream,
         crate::desktop::deep_link::take_hanamesh_bound_pending,
         crate::desktop::deep_link::take_hanamesh_restart_pending,
+        crate::desktop::deep_link::get_hanamesh_market_status,
+        crate::desktop::deep_link::retry_hanamesh_market_target,
     ]
 }
 
