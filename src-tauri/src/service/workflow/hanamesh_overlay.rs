@@ -9,6 +9,7 @@
 //! verbatim. The profile patch itself is never modified.
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -480,6 +481,210 @@ fn profile_has_core(profile: &Path) -> bool {
         .any(|dependencies| dependencies.contains_key("hanamesh-core"))
 }
 
+fn app_host_data_root(dsh_home: &Path, user_config: Option<&serde_yaml::Mapping>) -> PathBuf {
+    user_config
+        .and_then(|config| config.get(serde_yaml::Value::String("dataRoot".to_string())))
+        .and_then(serde_yaml::Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dsh_home.join("data/hanamesh-apps"))
+}
+
+fn app_host_namespace(principal_id: &str) -> String {
+    format!("{:x}", Sha256::digest(principal_id.as_bytes()))[..24].to_string()
+}
+
+fn copy_dir_all(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let target = destination.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            std::fs::copy(entry.path(), target)?;
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported app data entry {}", entry.path().display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+fn advance_number_field(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    amount: usize,
+) -> u64 {
+    let current = object
+        .get(key)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let next = current + amount as u64;
+    object.insert(key.to_string(), serde_json::Value::from(next));
+    current + 1
+}
+
+fn relocate_app_host_data_dirs(dsh_home: &Path, data_root: &Path) -> Result<usize, String> {
+    let path = dsh_home.join("storages/hanamesh_app_host.json");
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => {
+            return Err(format!(
+                "HANAMESH_APP_HOST_DATA_RELOCATION_FAILED: read {}: {error}",
+                path.display()
+            ))
+        }
+    };
+    let mut snapshot = serde_json::from_str::<serde_json::Value>(&raw).map_err(|error| {
+        format!(
+            "HANAMESH_APP_HOST_DATA_RELOCATION_FAILED: parse {}: {error}",
+            path.display()
+        )
+    })?;
+    let Some(global) = snapshot
+        .get_mut("global")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return Ok(0);
+    };
+    let Some(instances) = global
+        .get_mut("instances")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Ok(0);
+    };
+
+    let mut relocations = Vec::new();
+    for instance in instances {
+        let Some(object) = instance.as_object_mut() else {
+            continue;
+        };
+        let Some(id) = object
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let Some(principal_id) = object
+            .get("principalId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let Some(app_id) = object
+            .get("appId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let Some(deployment_id) = object
+            .get("deploymentId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let Some(data_id) = object
+            .get("dataId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let Some(existing) = object
+            .get("dataDir")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        let slot = if Path::new(&existing)
+            .file_name()
+            .and_then(|name| name.to_str())
+            == Some("single")
+        {
+            "single".to_string()
+        } else {
+            id.clone()
+        };
+        let suffix = PathBuf::from(app_host_namespace(&principal_id))
+            .join(&app_id)
+            .join(&deployment_id)
+            .join(&data_id)
+            .join(&slot);
+        if !Path::new(&existing).ends_with(&suffix) {
+            continue;
+        }
+        let expected = data_root.join(&suffix);
+        if Path::new(&existing) == expected {
+            continue;
+        }
+        if !expected.exists() && Path::new(&existing).is_dir() {
+            copy_dir_all(Path::new(&existing), &expected).map_err(|error| {
+                format!(
+                    "HANAMESH_APP_HOST_DATA_RELOCATION_FAILED: copy {} -> {}: {error}",
+                    existing,
+                    expected.display()
+                )
+            })?;
+        }
+        object.insert(
+            "dataDir".to_string(),
+            serde_json::Value::String(expected.to_string_lossy().into_owned()),
+        );
+        object.insert(
+            "updatedAt".to_string(),
+            serde_json::Value::from(unix_millis()),
+        );
+        relocations.push((id, existing, expected));
+    }
+
+    if relocations.is_empty() {
+        return Ok(0);
+    }
+
+    let sequence = advance_number_field(global, "sequence", relocations.len());
+    advance_number_field(global, "revision", 1);
+    if let Some(events) = global
+        .get_mut("events")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        let at = unix_millis();
+        for (offset, (instance_id, previous_data_dir, data_dir)) in relocations.iter().enumerate() {
+            events.push(serde_json::json!({
+                "sequence": sequence + offset as u64,
+                "at": at,
+                "type": "instance.data-dir-relocated",
+                "instanceId": instance_id,
+                "previousDataDir": previous_data_dir,
+                "dataDir": data_dir.to_string_lossy()
+            }));
+        }
+    }
+    let body = serde_json::to_string_pretty(&snapshot).map_err(|error| {
+        format!("HANAMESH_APP_HOST_DATA_RELOCATION_FAILED: serialize snapshot: {error}")
+    })?;
+    write_text_atomically(&path, &body, "HANAMESH_APP_HOST_DATA_RELOCATION_FAILED")?;
+    Ok(relocations.len())
+}
+
 pub fn write_if_installed(
     app: &AppHandle,
     profile_name: &str,
@@ -506,6 +711,13 @@ pub fn write_if_installed(
     )?;
     let dsh_bridge = write_dsh_bridge(&dir, dsh)?;
     let user_config = load_user_app_host_config(&profile);
+    let data_root =
+        app_host_data_root(&crate::config::get_dsh_data_path(app), user_config.as_ref());
+    let relocated =
+        relocate_app_host_data_dirs(&crate::config::get_dsh_data_path(app), &data_root)?;
+    if relocated > 0 {
+        log::info!("Relocated {relocated} app-host dataDir record(s) into the active profile");
+    }
     let body = render(
         &profile,
         profile_name,
@@ -521,9 +733,9 @@ pub fn write_if_installed(
 #[cfg(test)]
 mod tests {
     use super::{
-        library_settings_from_yaml, pnpm_launcher_names, profile_has_core, render,
-        render_dsh_bridge, sync_app_host_pnpm_launchers, update_profile_npmrc,
-        user_app_host_config, LibrarySettings,
+        app_host_data_root, library_settings_from_yaml, pnpm_launcher_names, profile_has_core,
+        relocate_app_host_data_dirs, render, render_dsh_bridge, sync_app_host_pnpm_launchers,
+        update_profile_npmrc, user_app_host_config, LibrarySettings,
     };
     use std::path::Path;
 
@@ -854,5 +1066,168 @@ hanamesh:
         std::fs::create_dir_all(dir.join("node_modules/hanamesh-core")).expect("install fixture");
         assert!(profile_has_core(&dir));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn app_host_data_root_uses_profile_override_when_present() {
+        let config = user_app_host_config(
+            "- id: hanamesh-app-host
+  config:
+    dataRoot: /tmp/Hana Mesh 用户/custom-app-data
+",
+        )
+        .expect("user app-host config");
+        assert_eq!(
+            app_host_data_root(Path::new("/tmp/current-dsh-home"), Some(&config)),
+            Path::new("/tmp/Hana Mesh 用户/custom-app-data")
+        );
+        assert_eq!(
+            app_host_data_root(Path::new("/tmp/current-dsh-home"), None),
+            Path::new("/tmp/current-dsh-home/data/hanamesh-apps")
+        );
+    }
+
+    #[test]
+    fn relocated_cloned_app_host_instances_point_at_current_data_root() {
+        let root = std::env::temp_dir().join(format!(
+            "hanamesh-app-host-relocate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dsh_home = root.join("current");
+        let old_dir = root.join(
+            "old/data/hanamesh-apps/8695bef47d82e4517c6268b6/vibe-trading/local/vibe-trading-local/single",
+        );
+        std::fs::create_dir_all(old_dir.join("home")).expect("old app data");
+        std::fs::write(
+            old_dir.join("home/session.json"),
+            r#"{"session":"old-vibe"}"#,
+        )
+        .expect("old session fixture");
+        std::fs::create_dir_all(dsh_home.join("storages")).expect("storages");
+        std::fs::write(
+            dsh_home.join("storages/hanamesh_app_host.json"),
+            format!(
+                r#"{{
+  "unit": {{"name": "hanamesh_app_host", "version": 1}},
+  "global": {{
+    "schema": 1,
+    "revision": 9,
+    "sequence": 7,
+    "instances": [{{
+      "id": "0c08d768-a2d8-4db9-b58d-d60e2a4c3d06",
+      "appId": "vibe-trading",
+      "deploymentId": "local",
+      "dataId": "vibe-trading-local",
+      "principalId": "dsh-browser",
+      "dataDir": "{}",
+      "mode": "owned",
+      "status": "stopped"
+    }}],
+    "leases": [],
+    "events": []
+  }},
+  "tables": {{}}
+}}"#,
+                old_dir.display()
+            ),
+        )
+        .expect("snapshot");
+
+        let data_root = dsh_home.join("data/hanamesh-apps");
+        assert_eq!(
+            relocate_app_host_data_dirs(&dsh_home, &data_root).expect("relocate"),
+            1
+        );
+
+        let expected_dir =
+            data_root.join("8695bef47d82e4517c6268b6/vibe-trading/local/vibe-trading-local/single");
+        let snapshot: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dsh_home.join("storages/hanamesh_app_host.json"))
+                .expect("read relocated snapshot"),
+        )
+        .expect("json");
+        assert_eq!(
+            snapshot["global"]["instances"][0]["dataDir"],
+            expected_dir.to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            std::fs::read_to_string(expected_dir.join("home/session.json")).unwrap(),
+            r#"{"session":"old-vibe"}"#
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dangling_cloned_app_host_data_dir_is_rebound_to_current_profile() {
+        let root = std::env::temp_dir().join(format!(
+            "hanamesh-app-host-rebind-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dsh_home = root.join("current");
+        let stale = root.join(
+            "missing-old/data/hanamesh-apps/8695bef47d82e4517c6268b6/vibe-trading/local/vibe-trading-local/single",
+        );
+        std::fs::create_dir_all(dsh_home.join("storages")).expect("storages");
+        std::fs::write(
+            dsh_home.join("storages/hanamesh_app_host.json"),
+            format!(
+                r#"{{
+  "unit": {{"name": "hanamesh_app_host", "version": 1}},
+  "global": {{
+    "schema": 1,
+    "revision": 1,
+    "sequence": 1,
+    "instances": [{{
+      "id": "0c08d768-a2d8-4db9-b58d-d60e2a4c3d06",
+      "appId": "vibe-trading",
+      "deploymentId": "local",
+      "dataId": "vibe-trading-local",
+      "principalId": "dsh-browser",
+      "dataDir": "{}",
+      "mode": "owned",
+      "status": "stopped"
+    }}],
+    "leases": [],
+    "events": []
+  }},
+  "tables": {{}}
+}}"#,
+                stale.display()
+            ),
+        )
+        .expect("snapshot");
+
+        let data_root = dsh_home.join("data/hanamesh-apps");
+        assert_eq!(
+            relocate_app_host_data_dirs(&dsh_home, &data_root).expect("rebind"),
+            1
+        );
+
+        let expected_dir =
+            data_root.join("8695bef47d82e4517c6268b6/vibe-trading/local/vibe-trading-local/single");
+        let snapshot: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dsh_home.join("storages/hanamesh_app_host.json"))
+                .expect("read rebound snapshot"),
+        )
+        .expect("json");
+        assert_eq!(
+            snapshot["global"]["instances"][0]["dataDir"],
+            expected_dir.to_string_lossy().as_ref()
+        );
+        assert!(
+            !expected_dir.exists(),
+            "app-host creates the data directory when the UI opens the instance"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }
