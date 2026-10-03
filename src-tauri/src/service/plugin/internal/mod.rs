@@ -513,6 +513,24 @@ fn emit_phase(
     );
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InternalRepairPlan {
+    PnpmInstall,
+    MaterializeLinks,
+}
+
+fn internal_repair_plan(o4_offline: bool) -> InternalRepairPlan {
+    if o4_offline {
+        InternalRepairPlan::MaterializeLinks
+    } else {
+        InternalRepairPlan::PnpmInstall
+    }
+}
+
+fn current_internal_repair_plan() -> InternalRepairPlan {
+    internal_repair_plan(std::env::var("O4_OFFLINE").as_deref() == Ok("1"))
+}
+
 /// 实际的核对与安装：遍历 internal 预设，未安装 / 路径不对 / 被卸载 → 批量重装。
 async fn ensure_inner(
     app_handle: &AppHandle,
@@ -717,6 +735,21 @@ async fn ensure_inner(
                 entry.display()
             )
         })?;
+    }
+    if current_internal_repair_plan() == InternalRepairPlan::MaterializeLinks {
+        let _ = app_handle.emit(
+            PREINSTALL_LOG_EVENT,
+            PreinstallLogPayload {
+                line: "[harness] offline mode: materializing internal plugin links without pnpm…"
+                    .to_string(),
+            },
+        );
+        materialize_internal_links(app_handle, &profile, &need)?;
+        log::warn!(
+            "INTERNAL_PLUGIN_OFFLINE_LINK_DIRECT: materialized {} internal plugin links without pnpm",
+            need.len()
+        );
+        return Ok(());
     }
     // 复用常规安装编排（环境准备/补齐 pnpm/`dsh plugin add file:<dir>`）；
     // 启动阶段无持有进程，install 内部不会停服务。失败同样交给调用方告警。
@@ -1053,6 +1086,15 @@ mod tests {
         assert!(!is_untraceable_link_readback_failure(
             "PREINSTALL_FAILED: dsh plugin exited with code -4094: some unrelated output"
         ));
+    }
+
+    #[test]
+    fn offline_internal_repair_uses_direct_links_before_pnpm() {
+        assert_eq!(
+            internal_repair_plan(true),
+            InternalRepairPlan::MaterializeLinks
+        );
+        assert_eq!(internal_repair_plan(false), InternalRepairPlan::PnpmInstall);
     }
 
     #[test]

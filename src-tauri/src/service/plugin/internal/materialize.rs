@@ -247,6 +247,52 @@ mod tests {
     }
 
     #[test]
+    fn materialize_links_preserves_installed_vibe_package_and_bundle() {
+        let (root, profile, links) = fixture("vibe", &["dsh-tauri"]);
+        std::fs::write(
+            profile.join("package.json"),
+            r#"{
+  "name": "dsh-profile-tauri",
+  "private": true,
+  "dependencies": {
+    "@hanamesh/app-vibe-trading": "0.1.0-rc.34",
+    "hanamesh-core": "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.43.tgz"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "hanamesh-core",
+        "@hanamesh/app-vibe-trading"
+      ]
+    }
+  }
+}"#,
+        )
+        .unwrap();
+
+        materialize_links(&profile, &links).unwrap();
+
+        let manifest = manifest(&profile);
+        assert_eq!(
+            manifest["dependencies"]["@hanamesh/app-vibe-trading"],
+            "0.1.0-rc.34"
+        );
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            serde_json::json!([
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-web-app",
+                "hanamesh-core",
+                "@hanamesh/app-vibe-trading",
+                "dsh-tauri"
+            ])
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn materialize_links_replaces_broken_entry_and_is_idempotent() {
         let (root, profile, links) = fixture("replace", &["dsh-tauri"]);
         let entry = links[0].entry.clone();
