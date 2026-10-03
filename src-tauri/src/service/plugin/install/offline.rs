@@ -1175,7 +1175,9 @@ mod tests {
         assert!(outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.47.tgz")));
         assert!(outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.48.tgz")));
         assert!(outdated(Some("0.2.0-rc.48")));
-        assert!(!outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.49.tgz")));
+        assert!(outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.49.tgz")));
+        assert!(outdated(Some("0.2.0-rc.49")));
+        assert!(!outdated(Some("file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.50.tgz")));
         assert!(!outdated(Some("0.2.0-rc.50")));
 
         let profile = std::env::temp_dir().join(format!(
@@ -1186,7 +1188,7 @@ mod tests {
         let prepared = prepare_bundled_install_at(&resources, &profile, bundle).unwrap();
         assert_eq!(
             prepared.spec,
-            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.49.tgz"
+            "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.50.tgz"
         );
         let expected_overrides = HashMap::from([
             (
@@ -1195,7 +1197,7 @@ mod tests {
             ),
             (
                 "@hanamesh/dsh-app-host".to_string(),
-                "file:./.hanamesh-bundles/hanamesh-dsh-app-host-0.1.0-rc.45.tgz".to_string(),
+                "file:./.hanamesh-bundles/hanamesh-dsh-app-host-0.1.0-rc.50.tgz".to_string(),
             ),
             (
                 "@hanamesh/lib-provision".to_string(),
@@ -1212,9 +1214,9 @@ mod tests {
             HashSet::from([&"@hanamesh/lib-provision".to_string(), &"zod".to_string()])
         );
         for artifact in [
-            "hanamesh-core-0.2.0-rc.49.tgz",
+            "hanamesh-core-0.2.0-rc.50.tgz",
             "hanamesh-usage-0.2.0-rc.10.tgz",
-            "hanamesh-dsh-app-host-0.1.0-rc.45.tgz",
+            "hanamesh-dsh-app-host-0.1.0-rc.50.tgz",
         ] {
             assert!(profile.join(".hanamesh-bundles").join(artifact).is_file());
         }
