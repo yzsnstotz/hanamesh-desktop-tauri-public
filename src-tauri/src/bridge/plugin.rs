@@ -4,7 +4,7 @@
 //! 插件的列表/升级/卸载，以及运行期异常的记录与「卸除此插件并继续检测」修复。
 
 use crate::config;
-use crate::service::plugin;
+use crate::service::{plugin, suite};
 use tauri::AppHandle;
 use tauri::Emitter;
 use tauri_plugin_opener::OpenerExt;
@@ -83,6 +83,30 @@ pub async fn skip_preinstall_plugins(app_handle: AppHandle) -> Result<(), String
     }
     config::set_store_dat_setting(&app_handle, setting);
     Ok(())
+}
+
+/// HanaMesh 三件套状态：读取当前 profile 中 core / usage / app-host 版本与随包目标版本。
+#[tauri::command]
+pub fn get_hanamesh_suite_status(
+    app_handle: AppHandle,
+) -> Result<suite::HanameshSuiteStatus, String> {
+    suite::status(&app_handle)
+}
+
+/// 从桌面端随包离线闭包升级 HanaMesh 三件套；失败会记录可见原因并保留回滚入口。
+#[tauri::command]
+pub async fn install_hanamesh_suite_update(
+    app_handle: AppHandle,
+) -> Result<suite::HanameshSuiteStatus, String> {
+    suite::upgrade(&app_handle).await
+}
+
+/// 还原三件套升级前的 profile 清单；用于坏包或安装失败后的可见恢复入口。
+#[tauri::command]
+pub async fn rollback_hanamesh_suite_update(
+    app_handle: AppHandle,
+) -> Result<suite::HanameshSuiteStatus, String> {
+    suite::rollback(&app_handle).await
 }
 
 /// 内置插件启动自愈（供前端 boot 流程调用，独立于预装引导「继续/跳过」）。

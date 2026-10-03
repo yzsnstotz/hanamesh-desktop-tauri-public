@@ -1,6 +1,6 @@
 import type { PropsWithOverlays } from '@overlastic/react'
 import type { DshPlugin } from '@/types'
-import { Cpu, LogoWindows, PersonPencil, Puzzle } from '@gravity-ui/icons'
+import { ArrowRotateRight, Cpu, LogoWindows, PersonPencil, Puzzle } from '@gravity-ui/icons'
 import { cn, Modal } from '@heroui/react'
 import { useDisclosure } from '@overlastic/react'
 import { useListener } from '@reause/core'
@@ -13,6 +13,7 @@ import { hooks } from '@/config/hooks'
 import { queryKeys } from '@/config/query-keys'
 import { ConfigCore } from '@/ui/config/core'
 import { ConfigDebug } from '@/ui/config/debug'
+import { ConfigHanameshSuite } from '@/ui/config/hanamesh-suite'
 import { ConfigPlugin } from '@/ui/config/plugin'
 import { ConfigProfile } from '@/ui/config/profile'
 
@@ -31,6 +32,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
 
   const navs = [
     { label: t('config.application'), value: 'application', icon: LogoWindows },
+    { label: t('config.hanamesh_suite'), value: 'hanamesh-suite', icon: ArrowRotateRight },
     { label: t('config.profiles'), value: 'profiles', icon: PersonPencil },
     { label: t('config.plugins'), value: 'plugins', icon: Puzzle },
     { label: t('config.harness'), value: 'harness', icon: Cpu },
@@ -85,6 +87,9 @@ export function ConfigDialog(props: ConfigDialogProps) {
                   </Case>
                   <Case cond="profiles">
                     <ConfigProfile />
+                  </Case>
+                  <Case cond="hanamesh-suite">
+                    <ConfigHanameshSuite />
                   </Case>
                   <Case cond="plugins">
                     <ConfigPlugin />

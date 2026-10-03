@@ -17,6 +17,8 @@ export const queryKeys = {
   cores: ['cores'] as const,
   /** 已安装 dsh 插件列表（面板 / 配置对话框角标 / 导航栏共用） */
   plugins: ['plugins'] as const,
+  /** HanaMesh 三件套版本与随包升级状态 */
+  hanameshSuite: ['hanamesh_suite'] as const,
   /** dsh 档案列表 */
   profiles: ['profiles'] as const,
   /** 当前档案的备份快照列表 */
