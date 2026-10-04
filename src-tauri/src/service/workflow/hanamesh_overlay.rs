@@ -8,10 +8,15 @@
 //! `nodeBinary`, `library`) **over** them. Shell keys win; unknown user keys are preserved
 //! verbatim. The profile patch itself is never modified.
 
-use serde::Serialize;
+use flate2::read::GzDecoder;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use url::Url;
@@ -693,6 +698,689 @@ fn relocate_app_host_data_dirs(dsh_home: &Path, data_root: &Path) -> Result<usiz
     Ok(relocations.len())
 }
 
+fn repair_app_host_runtime_targets_in_profile(
+    profile: &Path,
+    data_root: &Path,
+    platform: &str,
+) -> Result<usize, String> {
+    let mut repaired = 0;
+    for definition_path in runtime_app_definition_paths(profile) {
+        let raw = match std::fs::read_to_string(&definition_path) {
+            Ok(raw) => raw,
+            Err(error) => {
+                log::warn!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_DEFINITION_READ_FAILED: {}: {error}",
+                    definition_path.display()
+                );
+                continue;
+            }
+        };
+        let definition = match serde_json::from_str::<RuntimeAppDefinition>(&raw) {
+            Ok(definition) => definition,
+            Err(error) => {
+                log::warn!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_DEFINITION_INVALID: {}: {error}",
+                    definition_path.display()
+                );
+                continue;
+            }
+        };
+        let runtime_root = data_root.join("runtimes").join(&definition.id);
+        let ledger_path = runtime_root.join(".provision/ledger.json");
+        if !ledger_path.is_file() {
+            continue;
+        }
+        let mut ledger = read_json_value(
+            &ledger_path,
+            "OFFLINE_APP_RUNTIME_REPAIR_LEDGER_READ_FAILED",
+        )?;
+        let Some(items) = ledger
+            .get_mut("items")
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return Err(format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_LEDGER_INVALID: {} has no items object",
+                ledger_path.display()
+            ));
+        };
+        let mut ledger_dirty = false;
+        for deployment in &definition.deployments {
+            let Some(runtime) = &deployment.runtime else {
+                continue;
+            };
+            let Some(item) = runtime
+                .manifest
+                .items
+                .iter()
+                .find(|candidate| candidate.id == runtime.item)
+            else {
+                continue;
+            };
+            if item.kind != "tar.gz" {
+                continue;
+            }
+            let Some(asset) = item.platforms.get(platform) else {
+                continue;
+            };
+            let Some(entry) = items
+                .get_mut(&item.id)
+                .and_then(serde_json::Value::as_object_mut)
+            else {
+                continue;
+            };
+            if !runtime_ledger_entry_matches(entry, item, asset, platform) {
+                continue;
+            }
+            let target = runtime_join(&runtime_root, &item.install_to)?;
+            let executable = runtime_join(&target, &runtime.exec)?;
+            if path_is_executable(&executable) && runtime_ownership_path(&target).is_file() {
+                continue;
+            }
+            let Some(source) = local_runtime_archive_for_asset(&runtime.manifest, asset)? else {
+                continue;
+            };
+            let source_id = source.id.clone();
+            let ownership = materialize_runtime_archive(
+                &source.archive,
+                &runtime_root,
+                &target,
+                item,
+                asset,
+                platform,
+                &source_id,
+            )?;
+            let rendered_ownership = serde_json::to_string_pretty(&ownership).map_err(|error| {
+                format!("OFFLINE_APP_RUNTIME_REPAIR_MANIFEST_RENDER_FAILED: {error}")
+            })?;
+            write_text_atomically(
+                &runtime_ownership_path(&target),
+                &rendered_ownership,
+                "OFFLINE_APP_RUNTIME_REPAIR_MANIFEST_WRITE_FAILED",
+            )?;
+            entry.insert(
+                "target".to_string(),
+                serde_json::Value::String(target.to_string_lossy().into_owned()),
+            );
+            entry.insert("source".to_string(), serde_json::Value::String(source_id));
+            ledger_dirty = true;
+            repaired += 1;
+        }
+        if ledger_dirty {
+            let body = serde_json::to_string_pretty(&ledger).map_err(|error| {
+                format!("OFFLINE_APP_RUNTIME_REPAIR_LEDGER_RENDER_FAILED: {error}")
+            })?;
+            write_text_atomically(
+                &ledger_path,
+                &body,
+                "OFFLINE_APP_RUNTIME_REPAIR_LEDGER_WRITE_FAILED",
+            )?;
+        }
+    }
+    Ok(repaired)
+}
+
+fn repair_app_host_runtime_targets(data_root: &Path, profile: &Path) -> Result<usize, String> {
+    let platform = runtime_platform_key();
+    repair_app_host_runtime_targets_in_profile(profile, data_root, &platform)
+}
+
+fn runtime_platform_key() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    format!("{os}-{arch}")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeAppDefinition {
+    id: String,
+    #[serde(default)]
+    deployments: Vec<RuntimeDeployment>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeDeployment {
+    runtime: Option<AppRuntime>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppRuntime {
+    manifest: RuntimeManifest,
+    item: String,
+    exec: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeManifest {
+    #[serde(default)]
+    sources: Vec<RuntimeSource>,
+    #[serde(default)]
+    items: Vec<RuntimeItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeSource {
+    id: String,
+    kind: String,
+    base: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeItem {
+    id: String,
+    version: String,
+    kind: String,
+    #[serde(rename = "installTo")]
+    install_to: String,
+    #[serde(default)]
+    platforms: HashMap<String, RuntimeAsset>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeAsset {
+    asset: String,
+    sha256: String,
+    #[serde(default)]
+    strip: usize,
+}
+
+struct LocalRuntimeArchive {
+    id: String,
+    archive: PathBuf,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeOwnershipManifest {
+    schema: u8,
+    item: String,
+    version: String,
+    platform: String,
+    sha256: String,
+    source: String,
+    #[serde(rename = "installTo")]
+    install_to: String,
+    files: Vec<RuntimeOwnedFile>,
+    dirs: Vec<String>,
+    symlinks: Vec<RuntimeOwnedSymlink>,
+}
+
+#[derive(Serialize)]
+struct RuntimeOwnedFile {
+    path: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+struct RuntimeOwnedSymlink {
+    path: String,
+    target: String,
+}
+
+fn runtime_app_definition_paths(profile: &Path) -> Vec<PathBuf> {
+    let node_modules = profile.join("node_modules");
+    let mut definitions = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&node_modules) else {
+        return definitions;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if name.starts_with('@') && path.is_dir() {
+            let Ok(scoped) = std::fs::read_dir(&path) else {
+                continue;
+            };
+            for package in scoped.filter_map(Result::ok) {
+                let definition = package.path().join("app.json");
+                if definition.is_file() {
+                    definitions.push(definition);
+                }
+            }
+            continue;
+        }
+        let definition = path.join("app.json");
+        if definition.is_file() {
+            definitions.push(definition);
+        }
+    }
+    definitions.sort();
+    definitions
+}
+
+fn read_json_value(path: &Path, code: &str) -> Result<serde_json::Value, String> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|error| format!("{code}: {}: {error}", path.display()))?;
+    serde_json::from_str(&raw).map_err(|error| format!("{code}: {}: {error}", path.display()))
+}
+
+fn runtime_ledger_entry_matches(
+    entry: &serde_json::Map<String, serde_json::Value>,
+    item: &RuntimeItem,
+    asset: &RuntimeAsset,
+    platform: &str,
+) -> bool {
+    entry
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|version| version == item.version)
+        && entry
+            .get("sha256")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|sha256| sha256.eq_ignore_ascii_case(&asset.sha256))
+        && entry
+            .get("platform")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|recorded| recorded == platform)
+        && entry
+            .get("installTo")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|install_to| install_to == item.install_to)
+}
+
+fn runtime_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let mut target = root.to_path_buf();
+    let mut saw_component = false;
+    for component in Path::new(relative).components() {
+        let Component::Normal(part) = component else {
+            return Err(format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_PATH_FORBIDDEN: {relative}"
+            ));
+        };
+        saw_component = true;
+        target.push(part);
+    }
+    if saw_component {
+        Ok(target)
+    } else {
+        Err("OFFLINE_APP_RUNTIME_REPAIR_PATH_FORBIDDEN: empty runtime path".to_string())
+    }
+}
+
+fn runtime_ownership_path(target: &Path) -> PathBuf {
+    let mut value = OsString::from(target.as_os_str());
+    value.push(".manifest.json");
+    PathBuf::from(value)
+}
+
+fn path_is_executable(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn local_runtime_archive_for_asset(
+    manifest: &RuntimeManifest,
+    asset: &RuntimeAsset,
+) -> Result<Option<LocalRuntimeArchive>, String> {
+    for source in &manifest.sources {
+        if source.kind != "file" {
+            continue;
+        }
+        let Ok(base) = Url::parse(&source.base) else {
+            continue;
+        };
+        let Ok(url) = base.join(&asset.asset) else {
+            continue;
+        };
+        let Ok(path) = url.to_file_path() else {
+            continue;
+        };
+        if !path.is_file() {
+            continue;
+        }
+        verify_runtime_archive_digest(&path, &asset.sha256)?;
+        return Ok(Some(LocalRuntimeArchive {
+            id: source.id.clone(),
+            archive: path,
+        }));
+    }
+    Ok(None)
+}
+
+fn verify_runtime_archive_digest(path: &Path, expected: &str) -> Result<(), String> {
+    if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_DIGEST_INVALID: {} has invalid expected sha256",
+            path.display()
+        ));
+    }
+    let mut file = std::fs::File::open(path).map_err(|error| {
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_OPEN_FAILED: {}: {error}",
+            path.display()
+        )
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| {
+            format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_READ_FAILED: {}: {error}",
+                path.display()
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_INTEGRITY_FAILED: {} expected {} but got {}",
+            path.display(),
+            expected.to_ascii_lowercase(),
+            actual
+        ))
+    }
+}
+
+fn materialize_runtime_archive(
+    archive: &Path,
+    runtime_root: &Path,
+    target: &Path,
+    item: &RuntimeItem,
+    asset: &RuntimeAsset,
+    platform: &str,
+    source: &str,
+) -> Result<RuntimeOwnershipManifest, String> {
+    let staging = runtime_root.join(".provision/staging").join(format!(
+        "{}-desktop-repair-{}",
+        item.id,
+        std::process::id()
+    ));
+    remove_path_no_follow(&staging).map_err(|error| {
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_STAGING_CLEAN_FAILED: {}: {error}",
+            staging.display()
+        )
+    })?;
+    let extracted = extract_runtime_tgz(archive, &staging, asset.strip).inspect_err(|_| {
+        let _ = remove_path_no_follow(&staging);
+    })?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_TARGET_DIR_FAILED: {}: {error}",
+                parent.display()
+            )
+        })?;
+    }
+    remove_path_no_follow(target).map_err(|error| {
+        let _ = remove_path_no_follow(&staging);
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_TARGET_REMOVE_FAILED: {}: {error}",
+            target.display()
+        )
+    })?;
+    std::fs::rename(&staging, target).map_err(|error| {
+        let _ = remove_path_no_follow(&staging);
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_TARGET_RENAME_FAILED: {} -> {}: {error}",
+            staging.display(),
+            target.display()
+        )
+    })?;
+    Ok(RuntimeOwnershipManifest {
+        schema: 1,
+        item: item.id.clone(),
+        version: item.version.clone(),
+        platform: platform.to_string(),
+        sha256: asset.sha256.to_ascii_lowercase(),
+        source: source.to_string(),
+        install_to: item.install_to.clone(),
+        files: extracted.files,
+        dirs: extracted.dirs,
+        symlinks: extracted.symlinks,
+    })
+}
+
+fn extract_runtime_tgz(
+    archive: &Path,
+    staging: &Path,
+    strip: usize,
+) -> Result<RuntimeOwnershipManifestEntries, String> {
+    let file = std::fs::File::open(archive).map_err(|error| {
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_OPEN_FAILED: {}: {error}",
+            archive.display()
+        )
+    })?;
+    let decoder = GzDecoder::new(file);
+    let mut tar = tar::Archive::new(decoder);
+    let entries = tar.entries().map_err(|error| {
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_READ_FAILED: {}: {error}",
+            archive.display()
+        )
+    })?;
+    let mut ownership = RuntimeOwnershipManifestEntries::default();
+    let mut dirs = HashSet::new();
+    for entry in entries {
+        let mut entry = entry.map_err(|error| {
+            format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_ENTRY_FAILED: {}: {error}",
+                archive.display()
+            )
+        })?;
+        let path = entry
+            .path()
+            .map_err(|error| {
+                format!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_ENTRY_PATH_FAILED: {}: {error}",
+                    archive.display()
+                )
+            })?
+            .into_owned();
+        let Some(relative) = stripped_runtime_archive_path(&path, strip)? else {
+            continue;
+        };
+        let relative_string = relative.to_string_lossy().into_owned();
+        let target = staging.join(&relative);
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_dir() {
+            std::fs::create_dir_all(&target).map_err(|error| {
+                format!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_DIR_FAILED: {}: {error}",
+                    target.display()
+                )
+            })?;
+            if dirs.insert(relative_string.clone()) {
+                ownership.dirs.push(relative_string);
+            }
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_DIR_FAILED: {}: {error}",
+                    parent.display()
+                )
+            })?;
+        }
+        if entry_type.is_symlink() {
+            let link_target = entry.link_name().map_err(|error| {
+                format!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_LINK_FAILED: {}: {error}",
+                    path.display()
+                )
+            })?;
+            let Some(link_target) = link_target else {
+                return Err(format!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_LINK_FAILED: {} has no target",
+                    path.display()
+                ));
+            };
+            validate_runtime_link_target(&link_target)?;
+            create_runtime_symlink(&link_target, &target)?;
+            ownership.symlinks.push(RuntimeOwnedSymlink {
+                path: relative_string,
+                target: link_target.to_string_lossy().into_owned(),
+            });
+            continue;
+        }
+        if !entry_type.is_file() {
+            return Err(format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_ENTRY_UNSUPPORTED: {}",
+                path.display()
+            ));
+        }
+        let mut out = std::fs::File::create(&target).map_err(|error| {
+            format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_FILE_CREATE_FAILED: {}: {error}",
+                target.display()
+            )
+        })?;
+        let mut hasher = Sha256::new();
+        let mut size = 0_u64;
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let read = entry.read(&mut buffer).map_err(|error| {
+                format!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_FILE_READ_FAILED: {}: {error}",
+                    path.display()
+                )
+            })?;
+            if read == 0 {
+                break;
+            }
+            out.write_all(&buffer[..read]).map_err(|error| {
+                format!(
+                    "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_FILE_WRITE_FAILED: {}: {error}",
+                    target.display()
+                )
+            })?;
+            hasher.update(&buffer[..read]);
+            size += read as u64;
+        }
+        #[cfg(unix)]
+        {
+            if let Ok(mode) = entry.header().mode() {
+                let _ = std::fs::set_permissions(
+                    &target,
+                    std::fs::Permissions::from_mode(mode & 0o777),
+                );
+            }
+        }
+        ownership.files.push(RuntimeOwnedFile {
+            path: relative_string,
+            size,
+            sha256: format!("{:x}", hasher.finalize()),
+        });
+    }
+    Ok(ownership)
+}
+
+#[derive(Default)]
+struct RuntimeOwnershipManifestEntries {
+    files: Vec<RuntimeOwnedFile>,
+    dirs: Vec<String>,
+    symlinks: Vec<RuntimeOwnedSymlink>,
+}
+
+fn stripped_runtime_archive_path(path: &Path, strip: usize) -> Result<Option<PathBuf>, String> {
+    let mut components = Vec::new();
+    for component in path.components() {
+        let Component::Normal(part) = component else {
+            return Err(format!(
+                "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_PATH_FORBIDDEN: {}",
+                path.display()
+            ));
+        };
+        components.push(part.to_os_string());
+    }
+    if components.len() <= strip {
+        return Ok(None);
+    }
+    let mut relative = PathBuf::new();
+    for component in components.into_iter().skip(strip) {
+        relative.push(component);
+    }
+    Ok(Some(relative))
+}
+
+fn validate_runtime_link_target(target: &Path) -> Result<(), String> {
+    if target.is_absolute()
+        || target
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_LINK_FORBIDDEN: {}",
+            target.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_runtime_symlink(link_target: &Path, target: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(link_target, target).map_err(|error| {
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_LINK_WRITE_FAILED: {} -> {}: {error}",
+            target.display(),
+            link_target.display()
+        )
+    })
+}
+
+#[cfg(not(unix))]
+fn create_runtime_symlink(link_target: &Path, target: &Path) -> Result<(), String> {
+    std::fs::write(target, link_target.to_string_lossy().as_bytes()).map_err(|error| {
+        format!(
+            "OFFLINE_APP_RUNTIME_REPAIR_ARCHIVE_LINK_WRITE_FAILED: {} -> {}: {error}",
+            target.display(),
+            link_target.display()
+        )
+    })
+}
+
+fn remove_path_no_follow(path: &Path) -> std::io::Result<()> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let file_type = metadata.file_type();
+    if file_type.is_symlink() {
+        return std::fs::remove_file(path);
+    }
+    if file_type.is_dir() {
+        return std::fs::remove_dir_all(path);
+    }
+    std::fs::remove_file(path)
+}
+
 fn library_fixture_candidates(app: &AppHandle) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(root) = app.path().resource_dir() {
@@ -753,6 +1441,12 @@ pub fn write_if_installed(
     if relocated > 0 {
         log::info!("Relocated {relocated} app-host dataDir record(s) into the active profile");
     }
+    let runtime_repairs = repair_app_host_runtime_targets(&data_root, &profile)?;
+    if runtime_repairs > 0 {
+        log::warn!(
+            "OFFLINE_APP_RUNTIME_MATERIALIZED: repaired {runtime_repairs} app runtime target(s) from local verified archives before launch"
+        );
+    }
     let library_fixture = offline_library_fixture(app)
         .as_ref()
         .map(|path| path.to_string_lossy().into_owned());
@@ -773,9 +1467,14 @@ pub fn write_if_installed(
 mod tests {
     use super::{
         app_host_data_root, library_settings_from_yaml, pnpm_launcher_names, profile_has_core,
-        relocate_app_host_data_dirs, render, render_dsh_bridge, sync_app_host_pnpm_launchers,
+        relocate_app_host_data_dirs, render, render_dsh_bridge,
+        repair_app_host_runtime_targets_in_profile, sync_app_host_pnpm_launchers,
         update_profile_npmrc, user_app_host_config, LibrarySettings,
     };
+    use flate2::write::GzEncoder;
+    use sha2::{Digest, Sha256};
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     fn render_with(user_patch: &str) -> serde_yaml::Value {
@@ -1323,6 +2022,166 @@ hanamesh:
             !expected_dir.exists(),
             "app-host creates the data directory when the UI opens the instance"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn offline_repair_materializes_missing_runtime_executable_from_local_archive() {
+        let root = std::env::temp_dir().join(format!(
+            "hanamesh-app-host-runtime-repair-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let profile = root.join("profile");
+        let data_root = root.join("data/hanamesh-apps");
+        let artifacts = root.join("artifacts");
+        std::fs::create_dir_all(&artifacts).expect("artifacts");
+
+        let archive = artifacts.join("vibe-trading-runtime-0.1.15-darwin-arm64.tar.gz");
+        let file = std::fs::File::create(&archive).expect("archive file");
+        let encoder = GzEncoder::new(file, flate2::Compression::default());
+        let mut tar = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header
+            .set_path("vibe-trading-runtime-0.1.15/bin/vibe-trading")
+            .unwrap();
+        header.set_size(b"#!/bin/sh\necho vibe-trading 0.1.15\n".len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append(&header, &b"#!/bin/sh\necho vibe-trading 0.1.15\n"[..])
+            .unwrap();
+        let mut python_header = tar::Header::new_gnu();
+        python_header
+            .set_path("vibe-trading-runtime-0.1.15/python/bin/python3.11")
+            .unwrap();
+        python_header.set_size(b"python".len() as u64);
+        python_header.set_mode(0o755);
+        python_header.set_cksum();
+        tar.append(&python_header, &b"python"[..]).unwrap();
+        let mut link_header = tar::Header::new_gnu();
+        link_header.set_entry_type(tar::EntryType::Symlink);
+        link_header
+            .set_path("vibe-trading-runtime-0.1.15/python/bin/python3")
+            .unwrap();
+        link_header.set_size(0);
+        link_header.set_mode(0o777);
+        link_header.set_cksum();
+        tar.append_link(
+            &mut link_header,
+            "vibe-trading-runtime-0.1.15/python/bin/python3",
+            "python3.11",
+        )
+        .unwrap();
+        let encoder = tar.into_inner().unwrap();
+        encoder.finish().unwrap();
+
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&archive).expect("archive bytes"))
+        );
+        let source_base = url::Url::from_directory_path(&artifacts)
+            .expect("artifact directory url")
+            .to_string();
+        let app_dir = profile.join("node_modules/@hanamesh/app-vibe-trading");
+        std::fs::create_dir_all(&app_dir).expect("app dir");
+        std::fs::write(
+            app_dir.join("app.json"),
+            format!(
+                r#"{{
+  "id": "vibe-trading",
+  "deployments": [{{
+    "id": "local",
+    "runtime": {{
+      "manifest": {{
+        "schema": 1,
+        "sources": [{{ "id": "local", "kind": "file", "base": "{source_base}" }}],
+        "items": [{{
+          "id": "vibe-trading-runtime",
+          "version": "0.1.15",
+          "kind": "tar.gz",
+          "installTo": "vibe-trading",
+          "platforms": {{
+            "darwin-arm64": {{
+              "asset": "vibe-trading-runtime-0.1.15-darwin-arm64.tar.gz",
+              "sha256": "{digest}",
+              "strip": 1
+            }}
+          }}
+        }}]
+      }},
+      "item": "vibe-trading-runtime",
+      "exec": "bin/vibe-trading"
+    }}
+  }}]
+}}"#
+            ),
+        )
+        .expect("app definition");
+
+        let runtime_root = data_root.join("runtimes/vibe-trading");
+        let target = runtime_root.join("vibe-trading");
+        std::fs::create_dir_all(target.join("python/lib")).expect("partial runtime");
+        std::fs::create_dir_all(runtime_root.join(".provision")).expect("provision");
+        std::fs::write(
+            runtime_root.join(".provision/ledger.json"),
+            format!(
+                r#"{{
+  "schema": 1,
+  "items": {{
+    "vibe-trading-runtime": {{
+      "version": "0.1.15",
+      "sha256": "{digest}",
+      "platform": "darwin-arm64",
+      "installedAt": "2026-09-30T02:24:08.692Z",
+      "target": "/old/profile/data/hanamesh-apps/runtimes/vibe-trading/vibe-trading",
+      "installTo": "vibe-trading",
+      "source": "hanamesh-artifacts"
+    }}
+  }}
+}}"#
+            ),
+        )
+        .expect("ledger");
+
+        assert!(!target.join("bin/vibe-trading").exists());
+        assert_eq!(
+            repair_app_host_runtime_targets_in_profile(&profile, &data_root, "darwin-arm64")
+                .expect("repair"),
+            1
+        );
+        let executable = target.join("bin/vibe-trading");
+        assert!(executable.is_file());
+        #[cfg(unix)]
+        assert_ne!(
+            std::fs::metadata(&executable).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::read_link(target.join("python/bin/python3")).unwrap(),
+            Path::new("python3.11")
+        );
+        let ledger: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(runtime_root.join(".provision/ledger.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ledger["items"]["vibe-trading-runtime"]["target"],
+            target.to_string_lossy().as_ref()
+        );
+        let manifest_path =
+            Path::new(&format!("{}.manifest.json", target.to_string_lossy())).to_path_buf();
+        assert!(manifest_path.is_file());
+        assert_eq!(
+            repair_app_host_runtime_targets_in_profile(&profile, &data_root, "darwin-arm64")
+                .expect("repair idempotent"),
+            0
+        );
+
         let _ = std::fs::remove_dir_all(root);
     }
 }
