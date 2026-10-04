@@ -29,6 +29,8 @@ import { writeClipboardText } from '@/utils/clipboard'
  */
 function initialCheckedSet(plugins: readonly PreinstallPlugin[], isFirstTime: boolean): Set<string> {
   return new Set(plugins.filter((p) => {
+    if (p.blockedInSafe)
+      return false
     if (p.installed)
       return true
     // 非首次场景：不推荐未安装的插件，避免已卸载的推荐项仍默认勾着
@@ -270,7 +272,7 @@ export function PreinstallSetup() {
                               plugin={plugin}
                               checked={checked}
                               toUninstall={toUninstall}
-                              disabled={installing}
+                              disabled={installing || plugin.blockedInSafe}
                               onToggle={toggle}
                               onOpenRepo={openRepo}
                             />
@@ -283,6 +285,11 @@ export function PreinstallSetup() {
                   {/* 可取消勾选提示：让用户知道预设插件可减选，取消后不会安装 */}
                   <If cond={preinstall.plugins.length > 0 && !installing && preinstall.error === ''}>
                     <p className="text-center text-xs text-muted">{t('preinstall.can_uncheck_hint')}</p>
+                  </If>
+                  <If cond={preinstall.plugins.some(plugin => plugin.blockedInSafe)}>
+                    <p className="rounded-md border border-warning/30 bg-warning/5 p-3 text-xs text-ink">
+                      {t('preinstall.safe_profile_notice')}
+                    </p>
                   </If>
 
                   {/* 操作区：有变更 → 弱「跳过」+ 主「确认」；无变更 → 主按钮独占「跳过」，避免重复入口 */}

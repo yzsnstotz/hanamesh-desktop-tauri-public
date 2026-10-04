@@ -863,6 +863,7 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::bridge::install_preinstall_plugins,
         crate::bridge::get_hanamesh_suite_status,
         crate::bridge::install_hanamesh_suite_update,
+        crate::bridge::install_hanamesh_suite_baseline,
         crate::bridge::rollback_hanamesh_suite_update,
         crate::bridge::cancel_preinstall_plugins,
         crate::bridge::skip_preinstall_plugins,

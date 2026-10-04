@@ -13,6 +13,8 @@ export interface HanameshSuiteStatus {
   profile: string
   source: string
   components: HanameshSuiteComponent[]
+  baselineComponents: HanameshSuiteComponent[]
+  baselineAvailable: boolean
   upgradeAvailable: boolean
   retryAvailable: boolean
   rollbackAvailable: boolean

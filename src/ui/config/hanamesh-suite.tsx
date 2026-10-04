@@ -19,7 +19,7 @@ interface PreinstallLogPayload {
   line: string
 }
 
-type BusyAction = 'upgrade' | 'rollback'
+type BusyAction = 'baseline' | 'upgrade' | 'rollback'
 
 export function ConfigHanameshSuite() {
   const { t } = useTranslation()
@@ -56,6 +56,18 @@ export function ConfigHanameshSuite() {
     },
   })
 
+  const baseline = useMutation({
+    mutationFn: () => invoke<HanameshSuiteStatus>('install_hanamesh_suite_baseline'),
+    onSuccess: (status) => {
+      queryClient.setQueryData(queryKeys.hanameshSuite, status)
+      toast(t('hanamesh_suite.baseline_installed_toast'), {})
+    },
+    onError: (err) => {
+      console.error('[ConfigHanameshSuite] baseline install failed:', err)
+      toast(t('hanamesh_suite.baseline_install_failed'), {})
+    },
+  })
+
   const rollback = useMutation({
     mutationFn: () => invoke<HanameshSuiteStatus>('rollback_hanamesh_suite_update'),
     onSuccess: (status) => {
@@ -73,6 +85,25 @@ export function ConfigHanameshSuite() {
   const loadError = error ? String(error) : ''
   const busy = busyAction !== null
   const lastError = status?.lastError ?? ''
+  const safeProfile = status?.profile === 'safe'
+
+  async function onBaseline() {
+    if (busy || !status?.baselineAvailable)
+      return
+    setBusyAction('baseline')
+    setLogs([])
+    try {
+      await baseline.mutateAsync()
+      await store.harness.restart()
+    }
+    catch (err) {
+      silence(err, 'suite baseline: error already shown by mutation onError')
+    }
+    finally {
+      setBusyAction(null)
+      void refetch()
+    }
+  }
 
   async function onUpgrade() {
     if (busy)
@@ -109,6 +140,14 @@ export function ConfigHanameshSuite() {
     }
   }
 
+  function onRetry() {
+    if (status?.baselineAvailable) {
+      void onBaseline()
+      return
+    }
+    void onUpgrade()
+  }
+
   return (
     <div>
       <Panel.Header
@@ -117,6 +156,11 @@ export function ConfigHanameshSuite() {
         description={t('hanamesh_suite.tooltip')}
         action={(
           <div className="flex items-center gap-2">
+            <If cond={status?.baselineAvailable}>
+              <Button size="sm" variant="primary" className="rounded-md" isDisabled={busy} onPress={onBaseline}>
+                {t('hanamesh_suite.install_baseline')}
+              </Button>
+            </If>
             <Button
               size="sm"
               className="rounded-md"
@@ -129,7 +173,7 @@ export function ConfigHanameshSuite() {
               size="sm"
               variant="primary"
               className="rounded-md"
-              isDisabled={busy || !status?.upgradeAvailable}
+              isDisabled={busy || safeProfile || status?.baselineAvailable || !status?.upgradeAvailable}
               onPress={onUpgrade}
             >
               <span className="flex items-center gap-1.5">
@@ -143,6 +187,19 @@ export function ConfigHanameshSuite() {
 
       <Panel.Loadable loading={loading} error={loadError}>
         <div className="flex flex-col gap-4">
+          <If cond={safeProfile}>
+            <p className="rounded-md border border-warning/30 bg-warning/5 p-3 text-xs text-ink">
+              {t('hanamesh_suite.safe_profile_notice')}
+            </p>
+          </If>
+          <If cond={status?.baselineAvailable}>
+            <div className="rounded-md border border-default bg-panel2 p-3 text-xs text-ink">
+              <p className="font-medium">{t('hanamesh_suite.baseline_description')}</p>
+              <p className="mt-1 font-mono text-[11px]">
+                {status?.baselineComponents.map(component => `${component.package} ${component.targetVersion}`).join(' · ')}
+              </p>
+            </div>
+          </If>
           <div className="rounded-md border border-default bg-panel2 p-3 text-xs text-muted">
             <div className="flex min-w-0 items-center gap-2">
               <span>{t('hanamesh_suite.profile')}</span>
@@ -164,7 +221,7 @@ export function ConfigHanameshSuite() {
                   <p className="font-medium">{t('hanamesh_suite.failure_title')}</p>
                   <p className="mt-1 break-all font-mono text-[11px]">{lastError}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button size="sm" variant="primary" className="rounded-md" isDisabled={busy} onPress={onUpgrade}>
+                    <Button size="sm" variant="primary" className="rounded-md" isDisabled={busy || safeProfile} onPress={onRetry}>
                       {t('hanamesh_suite.retry')}
                     </Button>
                     <Button size="sm" className="rounded-md" isDisabled={busy || !status?.rollbackAvailable} onPress={onRollback}>
@@ -187,7 +244,9 @@ export function ConfigHanameshSuite() {
                         {component.package}
                       </Label>
                       <Chip size="sm" variant="soft" color={component.upToDate ? 'success' : 'warning'}>
-                        {component.upToDate ? t('hanamesh_suite.current') : t('preinstall.update')}
+                        <If cond={component.installed} else={t('hanamesh_suite.not_installed')}>
+                          <If cond={component.upToDate} then={t('hanamesh_suite.current')} else={t('preinstall.update')} />
+                        </If>
                       </Chip>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">

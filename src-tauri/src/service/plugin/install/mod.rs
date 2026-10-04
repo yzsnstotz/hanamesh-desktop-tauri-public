@@ -110,7 +110,7 @@ fn transient_fs_retry_delay(retry: usize) -> std::time::Duration {
 }
 
 pub async fn install(app_handle: &AppHandle, ids: &[String]) -> Result<(), String> {
-    install_with_cancel(app_handle, ids, None, new_process_owner(), false).await
+    install_with_cancel(app_handle, ids, None, new_process_owner(), false, None).await
 }
 
 pub(crate) async fn install_suite_upgrade(app_handle: &AppHandle) -> Result<(), String> {
@@ -120,8 +120,23 @@ pub(crate) async fn install_suite_upgrade(app_handle: &AppHandle) -> Result<(), 
         None,
         new_process_owner(),
         true,
+        None,
     )
     .await
+}
+
+pub(crate) async fn install_suite_baseline(
+    app_handle: &AppHandle,
+    bundle: super::preset::BundledPluginInfo,
+) -> Result<(), String> {
+    install_with_cancel(
+        app_handle,
+        &["hanamesh-core".to_string()],
+        None,
+        new_process_owner(),
+        true,
+        Some(bundle),
+    ).await
 }
 
 /// 内置插件启动自愈专用入口：取消信号会阻止被结束的 pnpm/dsh 进程再次进入
@@ -132,7 +147,7 @@ pub(crate) async fn install_internal(
     cancel: tokio::sync::watch::Receiver<bool>,
     owner: ProcessOwner,
 ) -> Result<(), String> {
-    install_with_cancel(app_handle, ids, Some(cancel), owner, false).await
+    install_with_cancel(app_handle, ids, Some(cancel), owner, false, None).await
 }
 
 async fn install_with_cancel(
@@ -141,13 +156,19 @@ async fn install_with_cancel(
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     owner: ProcessOwner,
     suite_upgrade: bool,
+    suite_bundle_override: Option<super::preset::BundledPluginInfo>,
 ) -> Result<(), String> {
     if ids.is_empty() {
         return Err("PREINSTALL_EMPTY: no plugins selected".to_string());
     }
 
     // 单次读取预设并构建查找表，提升算法效率至 O(N)
-    let presets = load_presets(app_handle);
+    let mut presets = load_presets(app_handle);
+    if let Some(bundle) = suite_bundle_override {
+        let preset = presets.iter_mut().find(|preset| preset.id == "hanamesh-core")
+            .ok_or("HANAMESH_SUITE_PRESET_MISSING: hanamesh-core")?;
+        preset.bundled = Some(bundle);
+    }
     let preset_map: HashMap<&str, &PreinstallPluginInfo> =
         presets.iter().map(|p| (p.id.as_str(), p)).collect();
 

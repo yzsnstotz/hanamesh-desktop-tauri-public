@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use crate::service::{plugin, profile, workflow};
-use plugin::{BundledPluginInfo, PreinstallPluginInfo};
+use plugin::{BundledArtifactInfo, BundledPluginInfo, PreinstallPluginInfo};
 
 const ROOT_PACKAGE: &str = "hanamesh-core";
 const USAGE_PACKAGE: &str = "hanamesh-usage";
@@ -41,6 +41,8 @@ pub struct HanameshSuiteStatus {
     pub profile: String,
     pub source: String,
     pub components: Vec<HanameshSuiteComponent>,
+    pub baseline_components: Vec<HanameshSuiteComponent>,
+    pub baseline_available: bool,
     pub upgrade_available: bool,
     pub retry_available: bool,
     pub rollback_available: bool,
@@ -77,6 +79,7 @@ pub fn status(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
     })?;
     let resources = suite_resource_root(app_handle, bundle)?;
     let targets = target_components_from_bundle(&resources, bundle)?;
+    let baseline_targets = target_components_from_bundle(&resources, &baseline_bundle(bundle))?;
     let active = profile::active_profile(app_handle);
     let profile_dir = plugin::profile_dir(app_handle);
     let mut status = suite_status_for_profile(
@@ -86,6 +89,16 @@ pub fn status(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
         read_last_error(&profile_dir),
         rollback_available(&profile_dir),
     );
+    status.baseline_components = baseline_targets.iter().map(|target| HanameshSuiteComponent {
+        package: target.package.clone(),
+        current_version: None,
+        current_spec: None,
+        target_version: target.version.clone(),
+        target_artifact: target.artifact.clone(),
+        target_sha256: target.sha256.clone(),
+        installed: false,
+        up_to_date: false,
+    }).collect();
     status.source = format!(
         "LOCAL_BUNDLED_RESOURCE:{}",
         resources.join(FIRST_PARTY_DIR).display()
@@ -94,6 +107,11 @@ pub fn status(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
 }
 
 pub async fn upgrade(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
+    let current = status(app_handle)?;
+    ensure_ordinary_profile(&current.profile)?;
+    if current.components.iter().any(|component| !component.installed) {
+        return Err("HANAMESH_SUITE_NOT_INSTALLED: install the bundled baseline suite first".to_string());
+    }
     let preset = suite_preset(app_handle)?;
     let bundle = preset.bundled.as_ref().ok_or_else(|| {
         "HANAMESH_SUITE_BUNDLE_MISSING: hanamesh-core has no bundled closure".to_string()
@@ -116,6 +134,56 @@ pub async fn upgrade(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, Stri
     clear_last_error(&profile_dir);
     plugin::watch::force_emit(app_handle);
     status(app_handle)
+}
+
+pub async fn install_baseline(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
+    let current = status(app_handle)?;
+    ensure_ordinary_profile(&current.profile)?;
+    if !current.baseline_available {
+        return Err("HANAMESH_SUITE_BASELINE_UNAVAILABLE: the active profile already has suite components".to_string());
+    }
+    let preset = suite_preset(app_handle)?;
+    let bundle = preset.bundled.as_ref().ok_or_else(||
+        "HANAMESH_SUITE_BUNDLE_MISSING: hanamesh-core has no bundled closure".to_string())?;
+    let baseline = baseline_bundle(bundle);
+    let resources = suite_resource_root(app_handle, bundle)?;
+    let targets = target_components_from_bundle(&resources, &baseline)?;
+    let profile_dir = plugin::profile_dir(app_handle);
+    create_suite_backup(&profile_dir)?;
+    if let Err(error) = validate_target_artifacts(&resources, &targets) {
+        record_last_error(&profile_dir, &error);
+        return Err(error);
+    }
+    if let Err(error) = plugin::install_suite_baseline(app_handle, baseline).await {
+        record_last_error(&profile_dir, &error);
+        return Err(error);
+    }
+    clear_last_error(&profile_dir);
+    plugin::watch::force_emit(app_handle);
+    status(app_handle)
+}
+
+fn ensure_ordinary_profile(profile: &str) -> Result<(), String> {
+    if profile == profile::SAFE_PROFILE {
+        Err("SAFE_PROFILE_PLUGIN_INSTALL_BLOCKED: use Settings > Profiles to activate an existing ordinary profile".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn baseline_bundle(current: &BundledPluginInfo) -> BundledPluginInfo {
+    let mut baseline = current.clone();
+    baseline.artifact = "hanamesh-core-0.2.0-rc.38.tgz".to_string();
+    baseline.sha256 = "fba4b67bbb39f83eee3d78b0c8acfcc31761292341cceaefa28d7e10ffff6059".to_string();
+    baseline.overrides.insert(USAGE_PACKAGE.to_string(), BundledArtifactInfo {
+        artifact: "hanamesh-usage-0.2.0-rc.9.tgz".to_string(),
+        sha256: "57733078cffecd546e6d970a23882fc8b21120f41c8022e0cdeb9eae3560881f".to_string(),
+    });
+    baseline.overrides.insert(APP_HOST_PACKAGE.to_string(), BundledArtifactInfo {
+        artifact: "hanamesh-dsh-app-host-0.1.0-rc.36.tgz".to_string(),
+        sha256: "4e7f6b137a5ffa1b1a71420f384bb4112bcb94e6f1ea12d18fff1ac75f8e5009".to_string(),
+    });
+    baseline
 }
 
 pub async fn rollback(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
@@ -255,10 +323,17 @@ fn suite_status_for_profile(
 ) -> HanameshSuiteStatus {
     let dependencies = read_profile_dependencies(profile_dir);
     let overrides = read_workspace_overrides(profile_dir);
+    let active_bundles = read_profile_bundles(profile_dir);
+    let core_active = dependencies.contains_key(ROOT_PACKAGE) && active_bundles.contains(ROOT_PACKAGE);
+    let suite_declared = targets.iter().any(|target|
+        dependencies.contains_key(&target.package) || overrides.contains_key(&target.package));
     let components: Vec<_> = targets
         .iter()
         .map(|target| {
-            let current_version = read_installed_version(profile_dir, &target.package);
+            let declared = dependencies.contains_key(&target.package) || overrides.contains_key(&target.package);
+            let current_version = (core_active && declared)
+                .then(|| read_installed_version(profile_dir, &target.package))
+                .flatten();
             let current_spec = dependencies
                 .get(&target.package)
                 .or_else(|| overrides.get(&target.package))
@@ -288,11 +363,26 @@ fn suite_status_for_profile(
         profile: profile.to_string(),
         source: "LOCAL_BUNDLED_RESOURCE".to_string(),
         components,
+        baseline_components: Vec::new(),
+        baseline_available: profile != profile::SAFE_PROFILE && !suite_declared,
         upgrade_available,
         retry_available: last_error.is_some(),
         rollback_available,
         last_error,
     }
+}
+
+fn read_profile_bundles(profile_dir: &Path) -> HashSet<String> {
+    let Ok(content) = std::fs::read_to_string(profile_dir.join("package.json")) else {
+        return HashSet::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return HashSet::new();
+    };
+    value.pointer("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array)
+        .map(|bundles| bundles.iter().filter_map(|value| value.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
 }
 
 fn stable_profile_spec(artifact: &str) -> String {
@@ -436,7 +526,7 @@ fn read_installed_version(profile_dir: &Path, package: &str) -> Option<String> {
         .join("package.json");
     let content = std::fs::read_to_string(path).ok()?;
     let meta = serde_json::from_str::<PackageMeta>(&content).ok()?;
-    (!meta.version.trim().is_empty()).then_some(meta.version)
+    (meta.name == package && !meta.version.trim().is_empty()).then_some(meta.version)
 }
 
 fn suite_state_dir(profile_dir: &Path) -> PathBuf {
@@ -696,7 +786,8 @@ mod tests {
                     "hanamesh-core": "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz",
                     "hanamesh-usage": "file:./.hanamesh-bundles/hanamesh-usage-0.2.0-rc.9.tgz",
                     "@hanamesh/dsh-app-host": "file:./.hanamesh-bundles/hanamesh-dsh-app-host-0.1.0-rc.36.tgz"
-                }
+                },
+                "dsh": { "profile": { "bundles": ["hanamesh-core"] } }
             })
             .to_string(),
         )
@@ -736,6 +827,85 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["0.2.0-rc.38", "0.2.0-rc.9", "0.1.0-rc.36"],
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn status_does_not_count_unreferenced_node_modules_as_installed() {
+        let dir = temp_dir("unreferenced");
+        let bundle = combo_b_bundle(&dir);
+        let targets = target_components_from_bundle(&dir, &bundle).unwrap();
+        let profile = dir.join("profile");
+        fs::create_dir_all(profile.join("node_modules/hanamesh-usage")).unwrap();
+        fs::write(profile.join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+        fs::write(
+            profile.join("node_modules/hanamesh-usage/package.json"),
+            r#"{"name":"hanamesh-usage","version":"0.2.0-rc.10"}"#,
+        ).unwrap();
+
+        let status = suite_status_for_profile("safe", &profile, &targets, None, false);
+        let usage = status.components.iter().find(|item| item.package == USAGE_PACKAGE).unwrap();
+        assert!(!usage.installed);
+        assert!(!usage.up_to_date);
+        assert_eq!(usage.current_version, None);
+        assert!(!status.baseline_available);
+        let ordinary = suite_status_for_profile("web", &profile, &targets, None, false);
+        assert!(ordinary.baseline_available);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn safe_profile_cannot_install_or_upgrade_suite() {
+        assert!(ensure_ordinary_profile("safe").unwrap_err()
+            .starts_with("SAFE_PROFILE_PLUGIN_INSTALL_BLOCKED:"));
+        assert!(ensure_ordinary_profile("web").is_ok());
+    }
+
+    #[test]
+    fn status_rejects_wrong_package_identity_in_node_modules() {
+        let dir = temp_dir("wrong-package");
+        let bundle = combo_b_bundle(&dir);
+        let targets = target_components_from_bundle(&dir, &bundle).unwrap();
+        let profile = dir.join("profile");
+        fs::create_dir_all(profile.join("node_modules/hanamesh-core")).unwrap();
+        fs::write(profile.join("package.json"),
+            r#"{"dependencies":{"hanamesh-core":"file:./core.tgz"},"dsh":{"profile":{"bundles":["hanamesh-core"]}}}"#).unwrap();
+        fs::write(profile.join("node_modules/hanamesh-core/package.json"),
+            r#"{"name":"wrong-package","version":"0.2.0-rc.46"}"#).unwrap();
+
+        let status = suite_status_for_profile("web", &profile, &targets, None, false);
+        assert!(!status.components[0].installed);
+        assert_eq!(status.components[0].current_version, None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn baseline_bundle_uses_frozen_packaged_a_artifacts() {
+        let dir = temp_dir("baseline");
+        let baseline = baseline_bundle(&combo_b_bundle(&dir));
+        let artifacts = dir.join(FIRST_PARTY_DIR);
+        fs::create_dir_all(&artifacts).unwrap();
+        for (name, package, version) in [
+            ("hanamesh-core-0.2.0-rc.38.tgz", ROOT_PACKAGE, "0.2.0-rc.38"),
+            ("hanamesh-usage-0.2.0-rc.9.tgz", USAGE_PACKAGE, "0.2.0-rc.9"),
+            ("hanamesh-dsh-app-host-0.1.0-rc.36.tgz", APP_HOST_PACKAGE, "0.1.0-rc.36"),
+        ] {
+            write_package_tgz(&artifacts, name, package, version);
+        }
+        let targets = target_components_from_bundle(&dir, &baseline).unwrap();
+        assert_eq!(targets.iter().map(|target| target.version.as_str()).collect::<Vec<_>>(),
+            vec!["0.2.0-rc.38", "0.2.0-rc.9", "0.1.0-rc.36"]);
+        assert!(targets.iter().all(|target| target.sha256.len() == 64));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn packaged_baseline_matches_frozen_sha256() {
+        let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let dir = temp_dir("baseline-sha-seed");
+        let bundle = baseline_bundle(&combo_b_bundle(&dir));
+        let targets = target_components_from_bundle(&resources, &bundle).unwrap();
+        validate_target_artifacts(&resources, &targets).unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 

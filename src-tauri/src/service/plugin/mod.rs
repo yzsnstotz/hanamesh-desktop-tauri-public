@@ -50,6 +50,7 @@ pub(crate) use crate::service::profile::ensure_profile_pnpm_policy;
 pub use cancel::cancel;
 pub(crate) use install::harness_prefer_bundled_pnpm;
 pub(crate) use install::install_suite_upgrade;
+pub(crate) use install::install_suite_baseline;
 pub(crate) use install::profile_store_base_dir;
 pub(crate) use install::reconcile_bundled_profile;
 pub(crate) use install::uninstall_deprecated_plugins;
@@ -59,11 +60,9 @@ pub use installed::{list, PreinstallPlugin};
 pub(crate) use internal::cancel as cancel_internal_plugins;
 pub(crate) use internal::ensure as ensure_internal_plugins;
 pub use preset::repo_url_of;
-#[cfg(test)]
-pub(crate) use preset::BundledArtifactInfo;
 pub(crate) use preset::{
     bundled_plugin_dir, current_preset_hash, load_presets, preinstall_pending,
-    remove_legacy_bundled_plugins, BundledPluginInfo, PreinstallPluginInfo,
+    remove_legacy_bundled_plugins, BundledArtifactInfo, BundledPluginInfo, PreinstallPluginInfo,
 };
 pub(crate) use safe::purge_user_plugins_in_safe_profile;
 pub(crate) use patch_guard::{

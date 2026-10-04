@@ -123,6 +123,7 @@ pub struct PreinstallPlugin {
     pub installed: bool,
     /// 随包闭包已装但钉着旧版随包 tgz：向导按「可升级」重新给出安装项。
     pub outdated: bool,
+    pub blocked_in_safe: bool,
 }
 
 /// 用于“已安装”检测的包名：预设显式声明 `package` 时用它（scoped 包名与预设
@@ -136,6 +137,7 @@ pub fn list(app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
     let installed = list_installed(app_handle);
     let specs = installed_specs(app_handle);
     let is_windows = cfg!(windows);
+    let safe = crate::service::profile::active_profile(app_handle) == crate::service::profile::SAFE_PROFILE;
     // 弃用插件（deprecated-plugins.json 登记）不再提供安装入口，启动时自动卸载，
     // 不进入首次引导清单。
     let deprecated_ids = load_deprecated_ids(app_handle);
@@ -164,6 +166,7 @@ pub fn list(app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
                 default_checked: p.default_checked || outdated,
                 installed: is_installed,
                 outdated,
+                blocked_in_safe: safe,
             }
         })
         .collect()

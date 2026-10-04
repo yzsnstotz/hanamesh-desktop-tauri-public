@@ -29,6 +29,7 @@ pub async fn install_preinstall_plugins(
     install_ids: Vec<String>,
     uninstall_ids: Vec<String>,
 ) -> Result<(), String> {
+    reject_safe_profile_plugins(&crate::service::profile::active_profile(&app_handle), &install_ids)?;
     // 安装与卸载均为空：无需操作，直接标记完成
     if install_ids.is_empty() && uninstall_ids.is_empty() {
         let mut setting = config::get_store_dat_setting(&app_handle);
@@ -67,6 +68,25 @@ pub async fn install_preinstall_plugins(
     Ok(())
 }
 
+fn reject_safe_profile_plugins(profile: &str, install_ids: &[String]) -> Result<(), String> {
+    if profile == crate::service::profile::SAFE_PROFILE && !install_ids.is_empty() {
+        return Err("SAFE_PROFILE_PLUGIN_INSTALL_BLOCKED: Safe Mode removes ordinary plugins on restart. Skip preinstall, then use Settings > Profiles to activate an existing ordinary profile and install HanaMesh Suite there.".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod safe_preinstall_tests {
+    use super::*;
+
+    #[test]
+    fn safe_profile_rejects_core_before_install() {
+        let error = reject_safe_profile_plugins("safe", &["hanamesh-core".to_string()]).unwrap_err();
+        assert!(error.starts_with("SAFE_PROFILE_PLUGIN_INSTALL_BLOCKED:"));
+        assert!(reject_safe_profile_plugins("web", &["hanamesh-core".to_string()]).is_ok());
+    }
+}
+
 /// 取消正在进行的预装插件安装（网络抖动/限流卡住时用户点“取消”）。
 #[tauri::command]
 pub async fn cancel_preinstall_plugins(app_handle: AppHandle) {
@@ -99,6 +119,13 @@ pub async fn install_hanamesh_suite_update(
     app_handle: AppHandle,
 ) -> Result<suite::HanameshSuiteStatus, String> {
     suite::upgrade(&app_handle).await
+}
+
+#[tauri::command]
+pub async fn install_hanamesh_suite_baseline(
+    app_handle: AppHandle,
+) -> Result<suite::HanameshSuiteStatus, String> {
+    suite::install_baseline(&app_handle).await
 }
 
 /// 还原三件套升级前的 profile 清单；用于坏包或安装失败后的可见恢复入口。
