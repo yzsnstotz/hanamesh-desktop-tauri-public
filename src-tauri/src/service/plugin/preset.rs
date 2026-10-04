@@ -558,6 +558,10 @@ pub(crate) fn current_preset_hash(app_handle: &AppHandle) -> Option<String> {
 /// - 有基线且内容已变更 → 需要
 /// - 文件缺失视为无变化，避免每次启动都弹空引导
 pub(crate) fn preinstall_pending(app_handle: &AppHandle) -> bool {
+    if std::env::var("O4_OFFLINE").as_deref() == Ok("1") {
+        log::warn!("PREINSTALL_SKIPPED_OFFLINE: O4_OFFLINE=1; continuing startup without preset preinstall gate");
+        return false;
+    }
     let setting = config::get_store_dat_setting(app_handle);
     if !setting.preinstall_done {
         return true;
@@ -869,17 +873,33 @@ mod tests {
     #[test]
     fn pending_decision_matrix() {
         // 未完成引导 → 一定需要
-        assert!(preinstall_pending_for_test(false, None, Some("h1")));
-        assert!(preinstall_pending_for_test(false, Some("h1"), Some("h1")));
+        assert!(preinstall_pending_for_test(false, None, Some("h1"), false));
+        assert!(preinstall_pending_for_test(
+            false,
+            Some("h1"),
+            Some("h1"),
+            false
+        ));
+        assert!(!preinstall_pending_for_test(false, None, Some("h1"), true));
         // 老用户升级：无基线且文件在 → 弹一次建立基线
-        assert!(preinstall_pending_for_test(true, None, Some("h1")));
+        assert!(preinstall_pending_for_test(true, None, Some("h1"), false));
         // 基线一致 → 不弹
-        assert!(!preinstall_pending_for_test(true, Some("h1"), Some("h1")));
+        assert!(!preinstall_pending_for_test(
+            true,
+            Some("h1"),
+            Some("h1"),
+            false
+        ));
         // 内容变更 → 弹
-        assert!(preinstall_pending_for_test(true, Some("h1"), Some("h2")));
+        assert!(preinstall_pending_for_test(
+            true,
+            Some("h1"),
+            Some("h2"),
+            false
+        ));
         // 文件缺失：视为无变化不弹（有基线或老用户都不弹）
-        assert!(!preinstall_pending_for_test(true, Some("h1"), None));
-        assert!(!preinstall_pending_for_test(true, None, None));
+        assert!(!preinstall_pending_for_test(true, Some("h1"), None, false));
+        assert!(!preinstall_pending_for_test(true, None, None, false));
     }
 
     /// 纯函数版 pending 判定（便于单测，不依赖 AppHandle）
@@ -887,7 +907,11 @@ mod tests {
         preinstall_done: bool,
         recorded: Option<&str>,
         current: Option<&str>,
+        o4_offline: bool,
     ) -> bool {
+        if o4_offline {
+            return false;
+        }
         if !preinstall_done {
             return true;
         }
