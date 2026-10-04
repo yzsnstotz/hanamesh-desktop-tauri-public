@@ -1,5 +1,5 @@
 import type { DshPlugin } from '@/types'
-import { useEventListener, useIntervalFn, useMount, useWatch } from '@reause/core'
+import { useEventListener, useMount, useWatch } from '@reause/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
 import { useRef } from 'react'
@@ -16,9 +16,6 @@ import { store } from '../store'
 import { Recovery } from '../ui/plugin/recovery'
 import { Webview } from './components/webview'
 import '../i18n'
-
-/** 桌面端自更新轮询间隔：Rust 侧不缓存，改为低频轮询以免触发 GitHub 未认证限流（60 次/小时/IP） */
-const DESKTOP_UPDATE_POLL_INTERVAL = 10 * 60_000
 
 /** Rust 侧 on_download 接管下载后 emit 的完成事件载荷（与 desktop::payload 对齐） */
 interface DownloadFinishedPayload {
@@ -79,14 +76,6 @@ export function App() {
 
   // 首次挂载自动启动 harness（store 内部对 StrictMode 重复挂载去重）
   useMount(() => store.harness.startup())
-
-  // 桌面端更新轮询：启动即检查一次，之后低频轮询；失败一律静默（不打扰用户）。
-  // 发现新版本由 store 静默下载安装包，更新入口收敛到导航栏 chip 与「帮助 > 检查更新」。
-  function checkDesktopUpdate() {
-    void store.desktopUpdater.check().catch(() => {})
-  }
-  useMount(checkDesktopUpdate)
-  useIntervalFn(checkDesktopUpdate, DESKTOP_UPDATE_POLL_INTERVAL)
 
   // 下载完成提示：dsh iframe 内的下载在 WebView2 中是静默保存的（用户零感知），
   // 由外壳订阅 Rust 侧完成事件，弹出「已保存 + 打开文件夹」提示。

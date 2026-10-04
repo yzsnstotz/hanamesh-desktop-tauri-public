@@ -1,6 +1,6 @@
 [package]
 name = "hanamesh-desktop"
-version = "0.1.0-rc.19"
+version = "0.1.0-rc.20"
 description = "HanaMesh desktop shell for the pinned DeepSeek Harness runtime"
 authors = [ "deepseek-harness-desktop contributors" ]
 edition = "2021"
@@ -75,6 +75,8 @@ tokio = { version = "1", features = [ "full" ] }
 semver = "1"
 dunce = "1.0.5"
 url = "2"
+tauri-plugin-updater = "=2.10.1"
+plist = "1.10.0"
 
 [dev-dependencies]
 auto-launch = "0.5"

@@ -1,5 +1,11 @@
 # HanaMesh Desktop
 
+## HanaMesh 桌面更新（源码候选）
+
+客户端的「帮助 → 检查更新」只在构建时同时内置 `HANAMESH_DESKTOP_UPDATE_ENDPOINT` 与 `HANAMESH_DESKTOP_UPDATE_PUBKEY` 时启用。端点须位于 `https://api.hanamesh.com/v1/desktop/updates/`，返回 Tauri v2 updater 元数据；包下载地址须为 HTTPS。客户端以公钥核验 macOS `.app.tar.gz` 签名，核对更高版本号及包内 `CFBundleIdentifier`，再停止自身持有的 Harness、安装并重启。下载、验签或安装失败会显示原因与重试入口；未配置正式端点或公钥时直接禁用。Tauri 签名构建通过 `TAURI_SIGNING_PRIVATE_KEY` 接收私钥，并要求 `--config` 覆盖文件设置 `bundle.createUpdaterArtifacts: true` 和与内置公钥相同的 `plugins.updater.pubkey`。默认构建仍可做无更新能力的源码候选；私钥及正式配置不进入仓库。
+
+当前源码和测试密钥产物仅供隔离组件验证。已安装的旧客户端没有这条可信更新路径；正式签名、公证、分发与旧客户端引导仍须另行批准和验证。
+
 > **Fork 状态：** 本仓基于 [`dsh-tauri-desk/deepseek-harness-desktop`](https://github.com/dsh-tauri-desk/deepseek-harness-desktop) `v0.15.5`。当前只用于 HanaMesh 非商业阶段；受原仓 `LICENSE.details` 约束，**商业化前换基座或取得书面许可**。本仓不是 DeepSeek 或 DeepSeek Harness 官方发行版。
 
 <p align="center">

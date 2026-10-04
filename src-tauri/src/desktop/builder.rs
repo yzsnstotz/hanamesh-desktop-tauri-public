@@ -1,15 +1,12 @@
-use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::sync::{Mutex, OnceLock};
 
-use tauri::{
-    ipc::Invoke,
-    Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, Wry,
-};
+use tauri::{ipc::Invoke, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, Wry};
 
 // 托盘相关的 tauri 类型只在非 Linux 路径使用：Linux 走 desktop::linux_tray 的
 // KSNI 托盘（见该文件的背景说明），届时这些导入会变成未使用。
@@ -917,8 +914,7 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         crate::bridge::toggle_sidebar,
         crate::bridge::get_dsh_theme,
         crate::bridge::check_desktop_update,
-        crate::bridge::download_desktop_update,
-        crate::bridge::open_desktop_installer,
+        crate::bridge::install_desktop_update,
         crate::bridge::get_desktop_about,
         crate::bridge::open_external_url,
         crate::bridge::read_clipboard_image,
@@ -953,6 +949,11 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .manage(crate::desktop::deep_link::DeepLinkState::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
+            // No updater plugin is exposed unless this build embeds both its
+            // fixed product endpoint and verification public key.
+            if let Some(pubkey) = crate::service::update::trusted_public_key() {
+                app_handle.plugin(tauri_plugin_updater::Builder::new().pubkey(pubkey).build())?;
+            }
             // 首装检测必须最先执行：窗口几何恢复/退出保存等任何 store 写入都会
             // 创建 store 文件，判定晚于它们会把首装误判为升级（见
             // config::detect_first_install 的时序说明）。

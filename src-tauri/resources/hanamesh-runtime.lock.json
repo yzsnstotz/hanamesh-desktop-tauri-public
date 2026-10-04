@@ -39,10 +39,5 @@
     "file": "pnpm-11.7.0.tgz",
     "sha256": "deafa7ec98a1218b6a047289b92fbe2395c1e22d3495bb711653013218ee15ee",
     "downloadUrl": "https://registry.npmjs.org/pnpm/-/pnpm-11.7.0.tgz"
-  },
-  "updater": {
-    "enabled": false,
-    "reason": "signing-key-not-configured",
-    "feed": "https://github.com/yzsnstotz/hanamesh-desktop-tauri/releases/latest/download/latest.json"
   }
 }

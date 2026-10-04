@@ -11,27 +11,16 @@ use tauri::AppHandle;
 pub async fn check_desktop_update(
     app_handle: AppHandle,
 ) -> Result<Option<update::DesktopUpdateInfo>, String> {
-    if !update::updates_enabled() {
-        return Err("UPDATE_DISABLED: signing-key-not-configured".to_string());
-    }
     update::check(&app_handle).await
 }
 
-/// 下载桌面端新版本安装包；已下载则直接返回。进度通过 `desktop-update-progress` 事件推送
+/// 用户显式确认后下载、验签、停 owned Harness，并就地安装桌面端更新。
 #[tauri::command]
-pub async fn download_desktop_update(
+pub async fn install_desktop_update(
     app_handle: AppHandle,
-) -> Result<update::DesktopUpdateInfo, String> {
-    if !update::updates_enabled() {
-        return Err(update::UPDATE_DISABLED_REASON.to_string());
-    }
-    update::download(&app_handle).await
-}
-
-/// 打开已下载的桌面端安装包（exe/msi/dmg...，交给系统默认处理器）
-#[tauri::command]
-pub async fn open_desktop_installer(app_handle: AppHandle, path: String) -> Result<(), String> {
-    update::open_installer(&app_handle, path).await
+    selected_version: String,
+) -> Result<(), String> {
+    update::install(&app_handle, selected_version).await
 }
 
 /// 关于对话框信息（版本 / 发布时间 / 版权 / 仓库）

@@ -280,7 +280,7 @@ export function Navbar({ sidebarCollapsed = false, onToggleSidebar, onNewChat, o
     catch (err) {
       console.warn('[Navbar] check update failed:', err)
       const disabled = String(err).includes('UPDATE_DISABLED')
-      toast(t(disabled ? 'update.not_configured' : 'update.check_failed'), { variant: disabled ? 'default' : 'danger' })
+      toast(disabled ? t('update.not_configured') : `${t('update.check_failed')}: ${String(err)}`, { variant: disabled ? 'default' : 'danger' })
     }
   }
 
@@ -498,8 +498,8 @@ export function Navbar({ sidebarCollapsed = false, onToggleSidebar, onNewChat, o
 
       <div className="absolute" style={dshStyle.marked || {}} />
 
-      {/* 「更新可用」chip：紧跟「帮助」右侧。检测到新版本即出现（安装包此时已在静默下载），
-          点击进入更新对话框查看进度 / 打开已下载的安装包。macOS 的「帮助」在原生菜单栏，
+      {/* 「更新可用」chip：用户显式检查并发现新版本后出现。
+          点击进入更新对话框确认下载、验签和安装。macOS 的「帮助」在原生菜单栏，
           这里同样显示该 chip，保证三平台都有可见的更新入口。 */}
       <If cond={updateInfo != null}>
         <Chip
