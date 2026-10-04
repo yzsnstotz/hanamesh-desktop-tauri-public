@@ -17,10 +17,12 @@
 //! 全程最佳努力：任何失败只记日志/错误标记，不阻断启动——最终启动失败场景仍
 //! 由前端 recovery 对话框（`recovery.rs`）兜底定位与卸载。
 
-use std::collections::HashMap;
+use flate2::read::GzDecoder;
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
@@ -87,12 +89,33 @@ fn current_preset_repair_plan() -> PresetRepairPlan {
 
 /// 启动前调用：核对并修复预装插件完整性。最佳努力：失败只返回 Err（调用方告警）。
 pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), String> {
+    let profile = profile_dir(app_handle);
+    let repair_plan = current_preset_repair_plan();
+    if repair_plan == PresetRepairPlan::SkipOffline {
+        match reconcile_offline_profile_bundles(&profile) {
+            Ok(repair) => {
+                if !repair.materialized.is_empty() {
+                    log::warn!(
+                        "OFFLINE_PROFILE_BUNDLE_MATERIALIZED: restored local bundle artifacts before launch: {:?}",
+                        repair.materialized
+                    );
+                }
+                if !repair.removed.is_empty() {
+                    log::warn!(
+                        "OFFLINE_PROFILE_BUNDLE_SKIPPED: O4_OFFLINE=1; removed unresolved profile bundles from startup list without deleting dependencies or data: {:?}",
+                        repair.removed
+                    );
+                }
+            }
+            Err(error) => log::warn!("OFFLINE_PROFILE_BUNDLE_REPAIR_FAILED: {error}"),
+        }
+    }
+
     let presets = load_presets(app_handle);
     if presets.is_empty() {
         return Ok(());
     }
 
-    let profile = profile_dir(app_handle);
     // 读取清单（dependencies + bundles）；档案未初始化（无 package.json /
     // 不可解析）视为尚未安装任何插件，无需修复。
     let (dependencies, bundles) = match std::fs::read_to_string(profile.join("package.json")) {
@@ -120,7 +143,7 @@ pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), 
         missing.len()
     );
 
-    if current_preset_repair_plan() == PresetRepairPlan::SkipOffline {
+    if repair_plan == PresetRepairPlan::SkipOffline {
         let detail = format!(
             "PRESET_PLUGIN_REPAIR_SKIPPED_OFFLINE: O4_OFFLINE=1; missing preset plugin artifacts were recorded and startup will continue without pnpm repair: {missing:?}"
         );
@@ -149,6 +172,612 @@ pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), 
     );
     log::warn!("{detail}");
     record_missing(app_handle, &still_missing, &detail);
+    Ok(())
+}
+
+#[derive(Default, Debug, Eq, PartialEq)]
+struct OfflineProfileBundleRepair {
+    materialized: Vec<String>,
+    removed: Vec<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct LocalPackageJson {
+    name: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default, deserialize_with = "deserialize_dependency_map")]
+    dependencies: HashMap<String, String>,
+}
+
+fn deserialize_dependency_map<'de, D>(deserializer: D) -> Result<HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<HashMap<String, String>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// `O4_OFFLINE=1` 启动旧 profile 时，不能向 registry/pnpm 请求缺失包。
+///
+/// 对 `dsh.profile.bundles` 中的缺失包：
+/// - 若 profile 自带本地 `file:*.tgz`，直接从本机冻结字节解包到 `node_modules`；
+/// - 若只有 registry semver / 仅剩 pnpm index 元数据，则只从 loader 启动列表移除，
+///   保留 `dependencies` 与所有数据目录，让 UI/恢复入口继续可见。
+fn reconcile_offline_profile_bundles(profile: &Path) -> Result<OfflineProfileBundleRepair, String> {
+    let manifest_path = profile.join("package.json");
+    let content = match std::fs::read_to_string(&manifest_path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(OfflineProfileBundleRepair::default())
+        }
+        Err(error) => {
+            return Err(format!(
+                "OFFLINE_PROFILE_BUNDLE_MANIFEST_READ_FAILED: {}: {error}",
+                manifest_path.display()
+            ))
+        }
+    };
+    let mut manifest: serde_json::Value = serde_json::from_str(&content)
+        .map_err(|error| format!("OFFLINE_PROFILE_BUNDLE_MANIFEST_PARSE_FAILED: {error}"))?;
+    let dependencies = manifest_dependencies(&manifest);
+    let bundle_names = manifest_bundle_names(&manifest);
+    if bundle_names.is_empty() {
+        return Ok(OfflineProfileBundleRepair::default());
+    }
+
+    let mut visited = HashSet::new();
+    let mut keep = Vec::with_capacity(bundle_names.len());
+    let mut repair = OfflineProfileBundleRepair::default();
+    for (name, spec) in &dependencies {
+        if !is_package_name(name) || core_profile_bundle(name) {
+            continue;
+        }
+        if let Some(archive) = local_tgz_source_for_spec(spec, profile) {
+            if let Err(error) = materialize_tgz_package_closure(
+                profile,
+                &archive,
+                name,
+                &mut repair.materialized,
+                &mut visited,
+            ) {
+                log::warn!("OFFLINE_PROFILE_BUNDLE_MATERIALIZE_FAILED: {name}: {error}");
+            }
+        }
+    }
+
+    for name in bundle_names {
+        if core_profile_bundle(&name) {
+            keep.push(name);
+            continue;
+        }
+        if !is_package_name(&name) {
+            repair.removed.push(name);
+            continue;
+        }
+        if package_entry_ready(profile, &name) {
+            keep.push(name);
+            continue;
+        }
+        if let Some(archive) = dependencies
+            .get(&name)
+            .and_then(|spec| local_tgz_source_for_spec(spec, profile))
+        {
+            match materialize_tgz_package_closure(
+                profile,
+                &archive,
+                &name,
+                &mut repair.materialized,
+                &mut visited,
+            ) {
+                Ok(()) => {
+                    keep.push(name);
+                    continue;
+                }
+                Err(error) => {
+                    log::warn!("OFFLINE_PROFILE_BUNDLE_MATERIALIZE_FAILED: {name}: {error}");
+                }
+            }
+        }
+        repair.removed.push(name);
+    }
+
+    if !repair.removed.is_empty() {
+        let bundles = manifest
+            .pointer_mut("/dsh/profile/bundles")
+            .and_then(serde_json::Value::as_array_mut)
+            .ok_or_else(|| {
+                "OFFLINE_PROFILE_BUNDLE_MANIFEST_INVALID: dsh.profile.bundles is not an array"
+                    .to_string()
+            })?;
+        *bundles = keep.into_iter().map(serde_json::Value::String).collect();
+        write_profile_manifest_atomically(&manifest_path, &manifest)?;
+    }
+
+    repair.materialized.sort();
+    repair.removed.sort();
+    Ok(repair)
+}
+
+fn manifest_dependencies(manifest: &serde_json::Value) -> HashMap<String, String> {
+    manifest
+        .get("dependencies")
+        .and_then(serde_json::Value::as_object)
+        .map(|dependencies| {
+            dependencies
+                .iter()
+                .filter_map(|(name, spec)| spec.as_str().map(|spec| (name.clone(), spec.into())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn manifest_bundle_names(manifest: &serde_json::Value) -> Vec<String> {
+    manifest
+        .pointer("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array)
+        .map(|bundles| {
+            bundles
+                .iter()
+                .filter_map(|bundle| bundle.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn core_profile_bundle(name: &str) -> bool {
+    name.starts_with("@deepseek-ai/")
+}
+
+fn package_entry_ready(profile: &Path, package: &str) -> bool {
+    profile
+        .join("node_modules")
+        .join(package)
+        .join("package.json")
+        .is_file()
+}
+
+fn is_package_name(s: &str) -> bool {
+    let s = s.trim();
+    if s.is_empty() || s.contains(':') || s.chars().any(|c| c.is_whitespace()) {
+        return false;
+    }
+
+    let (scope, name) = if let Some((scope, name)) = s.split_once('/') {
+        if !s.starts_with('@') || name.is_empty() || name.contains('/') {
+            return false;
+        }
+        (Some(scope), name)
+    } else {
+        if s.starts_with('@') {
+            return false;
+        }
+        (None, s)
+    };
+
+    fn valid_component(component: &str, is_scope: bool) -> bool {
+        let component = if is_scope {
+            component.strip_prefix('@').unwrap_or(component)
+        } else {
+            component
+        };
+        !component.is_empty()
+            && component != "."
+            && component != ".."
+            && !component.starts_with('.')
+            && !component.ends_with('.')
+            && !component.starts_with("..")
+            && !component.ends_with("..")
+            && component
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    }
+
+    if scope.is_some_and(|scope| !valid_component(scope, true)) {
+        return false;
+    }
+    valid_component(name, false)
+}
+
+fn local_tgz_source_for_spec(spec: &str, profile: &Path) -> Option<PathBuf> {
+    let raw = spec.strip_prefix("file:")?;
+    if !raw
+        .trim_end_matches(['/', '\\'])
+        .to_ascii_lowercase()
+        .ends_with(".tgz")
+    {
+        return None;
+    }
+    if let Some(local) = profile_local_bundle(raw, profile).filter(|path| path.is_file()) {
+        return Some(local);
+    }
+    let candidate = local_file_spec_path(raw, profile);
+    candidate.is_file().then_some(candidate)
+}
+
+fn profile_local_bundle(raw: &str, profile: &Path) -> Option<PathBuf> {
+    let normalized = raw.replace('\\', "/");
+    if !normalized.contains(".hanamesh-bundles/") {
+        return None;
+    }
+    let file_name = spec_file_name(raw)?;
+    Some(profile.join(".hanamesh-bundles").join(file_name))
+}
+
+fn spec_file_name(raw: &str) -> Option<&str> {
+    raw.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+}
+
+fn local_file_spec_path(raw: &str, profile: &Path) -> PathBuf {
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        profile.join(path)
+    }
+}
+
+fn materialize_tgz_package_closure(
+    profile: &Path,
+    archive: &Path,
+    package: &str,
+    materialized: &mut Vec<String>,
+    visited: &mut HashSet<String>,
+) -> Result<(), String> {
+    if !visited.insert(package.to_string()) {
+        return Ok(());
+    }
+    let entry = profile.join("node_modules").join(package);
+    let manifest = if package_entry_ready(profile, package) {
+        read_package_manifest_from_dir(&entry)?
+    } else {
+        let manifest = materialize_tgz_package(archive, &entry, package)?;
+        materialized.push(package.to_string());
+        manifest
+    };
+
+    for (dependency, spec) in manifest.dependencies {
+        if !is_package_name(&dependency)
+            || core_profile_bundle(&dependency)
+            || package_entry_ready(profile, &dependency)
+        {
+            continue;
+        }
+        let Some(dependency_archive) = local_tgz_source_for_spec(&spec, profile)
+            .or_else(|| find_profile_bundle_for_package(profile, &dependency, &spec))
+        else {
+            continue;
+        };
+        materialize_tgz_package_closure(
+            profile,
+            &dependency_archive,
+            &dependency,
+            materialized,
+            visited,
+        )?;
+    }
+    Ok(())
+}
+
+fn materialize_tgz_package(
+    archive: &Path,
+    entry: &Path,
+    expected_name: &str,
+) -> Result<LocalPackageJson, String> {
+    let parent = entry.parent().ok_or_else(|| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ENTRY_INVALID: {} has no parent",
+            entry.display()
+        )
+    })?;
+    std::fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ENTRY_CREATE_FAILED: {}: {error}",
+            parent.display()
+        )
+    })?;
+    let file_name = entry
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("package");
+    let staging = parent.join(format!(".{file_name}.offline-{}", std::process::id()));
+    remove_path_no_follow(&staging).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_STAGING_CLEAN_FAILED: {}: {error}",
+            staging.display()
+        )
+    })?;
+    let manifest = extract_package_tgz(archive, &staging, expected_name).inspect_err(|_| {
+        let _ = remove_path_no_follow(&staging);
+    })?;
+    remove_path_no_follow(entry).map_err(|error| {
+        let _ = remove_path_no_follow(&staging);
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ENTRY_REMOVE_FAILED: {}: {error}",
+            entry.display()
+        )
+    })?;
+    std::fs::rename(&staging, entry).map_err(|error| {
+        let _ = remove_path_no_follow(&staging);
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ENTRY_RENAME_FAILED: {} -> {}: {error}",
+            staging.display(),
+            entry.display()
+        )
+    })?;
+    Ok(manifest)
+}
+
+fn extract_package_tgz(
+    archive: &Path,
+    staging: &Path,
+    expected_name: &str,
+) -> Result<LocalPackageJson, String> {
+    let file = std::fs::File::open(archive).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ARCHIVE_OPEN_FAILED: {}: {error}",
+            archive.display()
+        )
+    })?;
+    let decoder = GzDecoder::new(file);
+    let mut tar = tar::Archive::new(decoder);
+    let entries = tar.entries().map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ARCHIVE_READ_FAILED: {}: {error}",
+            archive.display()
+        )
+    })?;
+    for entry in entries {
+        let mut entry = entry.map_err(|error| {
+            format!(
+                "OFFLINE_PROFILE_BUNDLE_ARCHIVE_ENTRY_FAILED: {}: {error}",
+                archive.display()
+            )
+        })?;
+        let path = entry
+            .path()
+            .map_err(|error| {
+                format!(
+                    "OFFLINE_PROFILE_BUNDLE_ARCHIVE_ENTRY_PATH_FAILED: {}: {error}",
+                    archive.display()
+                )
+            })?
+            .into_owned();
+        let Ok(relative) = path.strip_prefix("package") else {
+            continue;
+        };
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        validate_archive_relative_path(relative)?;
+        let target = staging.join(relative);
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_dir() {
+            std::fs::create_dir_all(&target).map_err(|error| {
+                format!(
+                    "OFFLINE_PROFILE_BUNDLE_ARCHIVE_DIR_FAILED: {}: {error}",
+                    target.display()
+                )
+            })?;
+            continue;
+        }
+        if !entry_type.is_file() {
+            return Err(format!(
+                "OFFLINE_PROFILE_BUNDLE_ARCHIVE_ENTRY_UNSUPPORTED: {}",
+                path.display()
+            ));
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "OFFLINE_PROFILE_BUNDLE_ARCHIVE_DIR_FAILED: {}: {error}",
+                    parent.display()
+                )
+            })?;
+        }
+        let mut out = std::fs::File::create(&target).map_err(|error| {
+            format!(
+                "OFFLINE_PROFILE_BUNDLE_ARCHIVE_FILE_CREATE_FAILED: {}: {error}",
+                target.display()
+            )
+        })?;
+        std::io::copy(&mut entry, &mut out).map_err(|error| {
+            format!(
+                "OFFLINE_PROFILE_BUNDLE_ARCHIVE_FILE_WRITE_FAILED: {}: {error}",
+                target.display()
+            )
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(mode) = entry.header().mode() {
+                let _ = std::fs::set_permissions(
+                    &target,
+                    std::fs::Permissions::from_mode(mode & 0o777),
+                );
+            }
+        }
+    }
+    let package_json = staging.join("package.json");
+    let content = std::fs::read_to_string(&package_json).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_PACKAGE_MISSING: {}: {error}",
+            package_json.display()
+        )
+    })?;
+    let manifest: LocalPackageJson = serde_json::from_str(&content).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_PACKAGE_INVALID: {}: {error}",
+            package_json.display()
+        )
+    })?;
+    if manifest.name != expected_name {
+        return Err(format!(
+            "OFFLINE_PROFILE_BUNDLE_PACKAGE_MISMATCH: expected {expected_name}, got {:?}",
+            manifest.name
+        ));
+    }
+    Ok(manifest)
+}
+
+fn read_package_manifest_from_dir(entry: &Path) -> Result<LocalPackageJson, String> {
+    let path = entry.join("package.json");
+    let content = std::fs::read_to_string(&path).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_PACKAGE_READ_FAILED: {}: {error}",
+            path.display()
+        )
+    })?;
+    serde_json::from_str(&content).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_PACKAGE_INVALID: {}: {error}",
+            path.display()
+        )
+    })
+}
+
+fn find_profile_bundle_for_package(
+    profile: &Path,
+    package: &str,
+    version: &str,
+) -> Option<PathBuf> {
+    if !is_exact_registry_version(version) {
+        return None;
+    }
+    let mut candidates: Vec<_> = std::fs::read_dir(profile.join(".hanamesh-bundles"))
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("tgz"))
+        })
+        .collect();
+    candidates.sort();
+    candidates.into_iter().find(|candidate| {
+        read_tgz_package_manifest(candidate)
+            .is_ok_and(|manifest| manifest.name == package && manifest.version == version)
+    })
+}
+
+fn is_exact_registry_version(version: &str) -> bool {
+    let version = version.trim();
+    !version.is_empty()
+        && !version.contains(':')
+        && !version.contains(char::is_whitespace)
+        && !version
+            .chars()
+            .any(|ch| matches!(ch, '^' | '~' | '*' | '>' | '<' | '=' | '|' | ','))
+}
+
+fn read_tgz_package_manifest(archive: &Path) -> Result<LocalPackageJson, String> {
+    let file = std::fs::File::open(archive).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ARCHIVE_OPEN_FAILED: {}: {error}",
+            archive.display()
+        )
+    })?;
+    let decoder = GzDecoder::new(file);
+    let mut tar = tar::Archive::new(decoder);
+    let entries = tar.entries().map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_ARCHIVE_READ_FAILED: {}: {error}",
+            archive.display()
+        )
+    })?;
+    for entry in entries {
+        let mut entry = entry.map_err(|error| {
+            format!(
+                "OFFLINE_PROFILE_BUNDLE_ARCHIVE_ENTRY_FAILED: {}: {error}",
+                archive.display()
+            )
+        })?;
+        let path = entry
+            .path()
+            .map_err(|error| {
+                format!(
+                    "OFFLINE_PROFILE_BUNDLE_ARCHIVE_ENTRY_PATH_FAILED: {}: {error}",
+                    archive.display()
+                )
+            })?
+            .into_owned();
+        if path != Path::new("package/package.json") {
+            continue;
+        }
+        let mut content = String::new();
+        entry.read_to_string(&mut content).map_err(|error| {
+            format!(
+                "OFFLINE_PROFILE_BUNDLE_PACKAGE_READ_FAILED: {}: {error}",
+                archive.display()
+            )
+        })?;
+        return serde_json::from_str(&content).map_err(|error| {
+            format!(
+                "OFFLINE_PROFILE_BUNDLE_PACKAGE_INVALID: {}: {error}",
+                archive.display()
+            )
+        });
+    }
+    Err(format!(
+        "OFFLINE_PROFILE_BUNDLE_PACKAGE_MISSING: {}",
+        archive.display()
+    ))
+}
+
+fn validate_archive_relative_path(path: &Path) -> Result<(), String> {
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(format!(
+            "OFFLINE_PROFILE_BUNDLE_ARCHIVE_PATH_FORBIDDEN: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn remove_path_no_follow(path: &Path) -> std::io::Result<()> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let file_type = metadata.file_type();
+    if file_type.is_symlink() {
+        return std::fs::remove_file(path);
+    }
+    if file_type.is_dir() {
+        return std::fs::remove_dir_all(path);
+    }
+    std::fs::remove_file(path)
+}
+
+fn write_profile_manifest_atomically(
+    path: &Path,
+    manifest: &serde_json::Value,
+) -> Result<(), String> {
+    let rendered = serde_json::to_string_pretty(manifest)
+        .map_err(|error| format!("OFFLINE_PROFILE_BUNDLE_MANIFEST_RENDER_FAILED: {error}"))?;
+    let temp = path.with_extension(format!("json.offline.{}.tmp", std::process::id()));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(format!("{rendered}\n").as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!(
+            "OFFLINE_PROFILE_BUNDLE_MANIFEST_WRITE_FAILED: {}: {error}",
+            path.display()
+        ));
+    }
     Ok(())
 }
 
@@ -350,7 +979,9 @@ fn drain_captured(captured: Arc<Mutex<String>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::write::GzEncoder;
     use std::fs;
+    use tar::{Builder, Header};
 
     fn preset(id: &str, package: Option<&str>) -> PreinstallPluginInfo {
         PreinstallPluginInfo {
@@ -446,5 +1077,190 @@ mod tests {
     fn offline_preset_repair_skips_pnpm_before_launch() {
         assert_eq!(preset_repair_plan(true), PresetRepairPlan::SkipOffline);
         assert_eq!(preset_repair_plan(false), PresetRepairPlan::PnpmInstall);
+    }
+
+    fn write_package_tgz(
+        dir: &Path,
+        artifact: &str,
+        package: &str,
+        version: &str,
+        dependencies: serde_json::Value,
+    ) {
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join(artifact);
+        let file = fs::File::create(path).unwrap();
+        let encoder = GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = Builder::new(encoder);
+        let json = serde_json::json!({
+            "name": package,
+            "version": version,
+            "dependencies": dependencies
+        })
+        .to_string();
+        let mut header = Header::new_gnu();
+        header.set_size(json.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "package/package.json", json.as_bytes())
+            .unwrap();
+        builder.finish().unwrap();
+        drop(builder.into_inner().unwrap());
+    }
+
+    #[test]
+    fn offline_profile_bundle_repair_materializes_local_tgz_before_launch() {
+        let root = setup("offline-local-tgz", &[]);
+        let bundles = root.join(".hanamesh-bundles");
+        write_package_tgz(
+            &bundles,
+            "hanamesh-core-0.2.0-rc.43.tgz",
+            "hanamesh-core",
+            "0.2.0-rc.43",
+            serde_json::json!({}),
+        );
+        fs::write(
+            root.join("package.json"),
+            r#"{
+  "dependencies": {
+    "hanamesh-core": "file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.43.tgz"
+  },
+  "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "hanamesh-core"] } }
+}"#,
+        )
+        .unwrap();
+
+        let repair = reconcile_offline_profile_bundles(&root).unwrap();
+
+        assert_eq!(repair.materialized, vec!["hanamesh-core"]);
+        assert!(repair.removed.is_empty());
+        assert!(root
+            .join("node_modules/hanamesh-core/package.json")
+            .is_file());
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            serde_json::json!(["@deepseek-ai/dsh-base", "hanamesh-core"])
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn offline_profile_bundle_repair_materializes_local_tgz_dependency_closure() {
+        let root = setup("offline-local-tgz-closure", &[]);
+        let bundles = root.join(".hanamesh-bundles");
+        write_package_tgz(
+            &bundles,
+            "hanamesh-core-0.2.0-rc.43.tgz",
+            "hanamesh-core",
+            "0.2.0-rc.43",
+            serde_json::json!({
+                "hanamesh-usage": "0.2.0-rc.9",
+                "@hanamesh/dsh-app-host": "0.1.0-rc.39"
+            }),
+        );
+        write_package_tgz(
+            &bundles,
+            "hanamesh-usage-0.2.0-rc.9.tgz",
+            "hanamesh-usage",
+            "0.2.0-rc.9",
+            serde_json::json!({}),
+        );
+        write_package_tgz(
+            &bundles,
+            "hanamesh-dsh-app-host-0.1.0-rc.39.tgz",
+            "@hanamesh/dsh-app-host",
+            "0.1.0-rc.39",
+            serde_json::json!({}),
+        );
+        fs::write(
+            root.join("package.json"),
+            r#"{
+  "dependencies": {
+    "hanamesh-core": "file:/old/copied/profile/.hanamesh-bundles/hanamesh-core-0.2.0-rc.43.tgz"
+  },
+  "dsh": { "profile": { "bundles": ["hanamesh-core"] } }
+}"#,
+        )
+        .unwrap();
+
+        let repair = reconcile_offline_profile_bundles(&root).unwrap();
+
+        assert_eq!(
+            repair.materialized,
+            vec![
+                "@hanamesh/dsh-app-host".to_string(),
+                "hanamesh-core".to_string(),
+                "hanamesh-usage".to_string(),
+            ]
+        );
+        assert!(root
+            .join("node_modules/hanamesh-core/package.json")
+            .is_file());
+        assert!(root
+            .join("node_modules/hanamesh-usage/package.json")
+            .is_file());
+        assert!(root
+            .join("node_modules/@hanamesh/dsh-app-host/package.json")
+            .is_file());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn offline_profile_bundle_repair_removes_unresolved_bundle_but_keeps_state() {
+        let root = setup("offline-missing-bundles", &[]);
+        let app_state = root.join("home/hanamesh-home/data/hanamesh-apps/vibe/session.json");
+        fs::create_dir_all(app_state.parent().unwrap()).unwrap();
+        fs::write(&app_state, br#"{"session":"old"}"#).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{
+  "dependencies": {
+    "@hanamesh/app-vibe-trading": "0.1.0-rc.34",
+    "dsh-coding-subscription-oauth": "0.8.5"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "dsh-coding-subscription-oauth",
+        "@hanamesh/app-vibe-trading"
+      ]
+    }
+  }
+}"#,
+        )
+        .unwrap();
+
+        let repair = reconcile_offline_profile_bundles(&root).unwrap();
+
+        assert_eq!(
+            repair.removed,
+            vec![
+                "@hanamesh/app-vibe-trading".to_string(),
+                "dsh-coding-subscription-oauth".to_string(),
+            ]
+        );
+        assert!(repair.materialized.is_empty());
+        assert_eq!(
+            fs::read_to_string(&app_state).unwrap(),
+            r#"{"session":"old"}"#
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["dependencies"]["@hanamesh/app-vibe-trading"],
+            "0.1.0-rc.34"
+        );
+        assert_eq!(
+            manifest["dependencies"]["dsh-coding-subscription-oauth"],
+            "0.8.5"
+        );
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            serde_json::json!(["@deepseek-ai/dsh-base"])
+        );
+        fs::remove_dir_all(&root).ok();
     }
 }
