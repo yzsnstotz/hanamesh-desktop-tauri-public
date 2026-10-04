@@ -19,12 +19,13 @@
 
 use flate2::read::GzDecoder;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::config;
 use crate::service::cli;
@@ -33,6 +34,22 @@ use super::errors;
 use super::install::{build_plugin_envs, harness_prefer_bundled_pnpm};
 use super::installed::{installed_name, profile_dir, ProfilePackageJson};
 use super::preset::{load_presets, PreinstallPluginInfo};
+
+const FIRST_PARTY_RECOVERY_ARTIFACT_DIR: &str = "first-party-plugins";
+
+struct OfflineRecoveryArtifact {
+    package: &'static str,
+    version: &'static str,
+    artifact: &'static str,
+    sha256: &'static str,
+}
+
+const TRUSTED_OFFLINE_RECOVERY_ARTIFACTS: &[OfflineRecoveryArtifact] = &[OfflineRecoveryArtifact {
+    package: "@hanamesh/app-vibe-trading",
+    version: "0.1.0-rc.34",
+    artifact: "hanamesh-app-vibe-trading-0.1.0-rc.34.tgz",
+    sha256: "bc5d3a22f19e73298d28784f218350072aa212c79f3ddaa1c98e864ecca0df60",
+}];
 
 /// 判定清单引用的预装插件是否缺失产物（纯函数，便于单测）。
 ///
@@ -92,7 +109,8 @@ pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), 
     let profile = profile_dir(app_handle);
     let repair_plan = current_preset_repair_plan();
     if repair_plan == PresetRepairPlan::SkipOffline {
-        match reconcile_offline_profile_bundles(&profile) {
+        let recovery_artifact_roots = offline_recovery_artifact_roots(app_handle);
+        match reconcile_offline_profile_bundles(&profile, &recovery_artifact_roots) {
             Ok(repair) => {
                 if !repair.materialized.is_empty() {
                     log::warn!(
@@ -203,7 +221,10 @@ where
 /// - 若 profile 自带本地 `file:*.tgz`，直接从本机冻结字节解包到 `node_modules`；
 /// - 若只有 registry semver / 仅剩 pnpm index 元数据，则只从 loader 启动列表移除，
 ///   保留 `dependencies` 与所有数据目录，让 UI/恢复入口继续可见。
-fn reconcile_offline_profile_bundles(profile: &Path) -> Result<OfflineProfileBundleRepair, String> {
+fn reconcile_offline_profile_bundles(
+    profile: &Path,
+    recovery_artifact_roots: &[PathBuf],
+) -> Result<OfflineProfileBundleRepair, String> {
     let manifest_path = profile.join("package.json");
     let content = match std::fs::read_to_string(&manifest_path) {
         Ok(content) => content,
@@ -232,13 +253,16 @@ fn reconcile_offline_profile_bundles(profile: &Path) -> Result<OfflineProfileBun
         if !is_package_name(name) || core_profile_bundle(name) {
             continue;
         }
-        if let Some(archive) = local_tgz_source_for_spec(spec, profile) {
+        if let Some(archive) =
+            offline_artifact_source_for_dependency(profile, name, spec, recovery_artifact_roots)?
+        {
             if let Err(error) = materialize_tgz_package_closure(
                 profile,
                 &archive,
                 name,
                 &mut repair.materialized,
                 &mut visited,
+                recovery_artifact_roots,
             ) {
                 log::warn!("OFFLINE_PROFILE_BUNDLE_MATERIALIZE_FAILED: {name}: {error}");
             }
@@ -258,16 +282,21 @@ fn reconcile_offline_profile_bundles(profile: &Path) -> Result<OfflineProfileBun
             keep.push(name);
             continue;
         }
-        if let Some(archive) = dependencies
-            .get(&name)
-            .and_then(|spec| local_tgz_source_for_spec(spec, profile))
-        {
+        if let Some(archive) = dependencies.get(&name).and_then(|spec| {
+            offline_artifact_source_for_dependency(profile, &name, spec, recovery_artifact_roots)
+                .inspect_err(|error| {
+                    log::warn!("OFFLINE_PROFILE_BUNDLE_RECOVERY_FAILED: {name}: {error}");
+                })
+                .ok()
+                .flatten()
+        }) {
             match materialize_tgz_package_closure(
                 profile,
                 &archive,
                 &name,
                 &mut repair.materialized,
                 &mut visited,
+                recovery_artifact_roots,
             ) {
                 Ok(()) => {
                     keep.push(name);
@@ -419,12 +448,134 @@ fn local_file_spec_path(raw: &str, profile: &Path) -> PathBuf {
     }
 }
 
+fn offline_recovery_artifact_roots(app_handle: &AppHandle) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(root) = app_handle.path().resource_dir() {
+        push_unique_recovery_artifact_root(
+            &mut roots,
+            root.join("resources")
+                .join(FIRST_PARTY_RECOVERY_ARTIFACT_DIR),
+        );
+        push_unique_recovery_artifact_root(
+            &mut roots,
+            root.join(FIRST_PARTY_RECOVERY_ARTIFACT_DIR),
+        );
+    }
+    push_unique_recovery_artifact_root(
+        &mut roots,
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join(FIRST_PARTY_RECOVERY_ARTIFACT_DIR),
+    );
+    roots
+}
+
+fn push_unique_recovery_artifact_root(roots: &mut Vec<PathBuf>, root: PathBuf) {
+    if !roots.iter().any(|existing| existing == &root) {
+        roots.push(root);
+    }
+}
+
+fn offline_artifact_source_for_dependency(
+    profile: &Path,
+    package: &str,
+    spec: &str,
+    recovery_artifact_roots: &[PathBuf],
+) -> Result<Option<PathBuf>, String> {
+    if let Some(local) = local_tgz_source_for_spec(spec, profile) {
+        return Ok(Some(local));
+    }
+    if let Some(recovery) =
+        trusted_recovery_artifact_for_package(package, spec, recovery_artifact_roots)?
+    {
+        return Ok(Some(recovery));
+    }
+    Ok(find_profile_bundle_for_package(profile, package, spec))
+}
+
+fn trusted_recovery_artifact_for_package(
+    package: &str,
+    version: &str,
+    recovery_artifact_roots: &[PathBuf],
+) -> Result<Option<PathBuf>, String> {
+    if !is_exact_registry_version(version) {
+        return Ok(None);
+    }
+    let Some(expected) = TRUSTED_OFFLINE_RECOVERY_ARTIFACTS
+        .iter()
+        .find(|artifact| artifact.package == package && artifact.version == version)
+    else {
+        return Ok(None);
+    };
+    for root in recovery_artifact_roots {
+        let candidate = root.join(expected.artifact);
+        if !candidate.is_file() {
+            continue;
+        }
+        verify_recovery_artifact_digest(&candidate, expected.sha256)?;
+        let manifest = read_tgz_package_manifest(&candidate)?;
+        if manifest.name != package || manifest.version != version {
+            return Err(format!(
+                "OFFLINE_PROFILE_BUNDLE_RECOVERY_PACKAGE_MISMATCH: {} expected {}@{} but got {}@{}",
+                candidate.display(),
+                package,
+                version,
+                manifest.name,
+                manifest.version
+            ));
+        }
+        return Ok(Some(candidate));
+    }
+    Ok(None)
+}
+
+fn verify_recovery_artifact_digest(path: &Path, expected: &str) -> Result<(), String> {
+    if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "OFFLINE_PROFILE_BUNDLE_RECOVERY_DIGEST_INVALID: {} has invalid expected sha256",
+            path.display()
+        ));
+    }
+    let mut file = std::fs::File::open(path).map_err(|error| {
+        format!(
+            "OFFLINE_PROFILE_BUNDLE_RECOVERY_OPEN_FAILED: {}: {error}",
+            path.display()
+        )
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| {
+            format!(
+                "OFFLINE_PROFILE_BUNDLE_RECOVERY_READ_FAILED: {}: {error}",
+                path.display()
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "OFFLINE_PROFILE_BUNDLE_RECOVERY_INTEGRITY_FAILED: {} expected {} but got {}",
+            path.display(),
+            expected.to_ascii_lowercase(),
+            actual
+        ))
+    }
+}
+
 fn materialize_tgz_package_closure(
     profile: &Path,
     archive: &Path,
     package: &str,
     materialized: &mut Vec<String>,
     visited: &mut HashSet<String>,
+    recovery_artifact_roots: &[PathBuf],
 ) -> Result<(), String> {
     if !visited.insert(package.to_string()) {
         return Ok(());
@@ -445,8 +596,12 @@ fn materialize_tgz_package_closure(
         {
             continue;
         }
-        let Some(dependency_archive) = local_tgz_source_for_spec(&spec, profile)
-            .or_else(|| find_profile_bundle_for_package(profile, &dependency, &spec))
+        let Some(dependency_archive) = offline_artifact_source_for_dependency(
+            profile,
+            &dependency,
+            &spec,
+            recovery_artifact_roots,
+        )?
         else {
             continue;
         };
@@ -456,6 +611,7 @@ fn materialize_tgz_package_closure(
             &dependency,
             materialized,
             visited,
+            recovery_artifact_roots,
         )?;
     }
     Ok(())
@@ -1130,7 +1286,7 @@ mod tests {
         )
         .unwrap();
 
-        let repair = reconcile_offline_profile_bundles(&root).unwrap();
+        let repair = reconcile_offline_profile_bundles(&root, &[]).unwrap();
 
         assert_eq!(repair.materialized, vec!["hanamesh-core"]);
         assert!(repair.removed.is_empty());
@@ -1185,7 +1341,7 @@ mod tests {
         )
         .unwrap();
 
-        let repair = reconcile_offline_profile_bundles(&root).unwrap();
+        let repair = reconcile_offline_profile_bundles(&root, &[]).unwrap();
 
         assert_eq!(
             repair.materialized,
@@ -1233,7 +1389,7 @@ mod tests {
         )
         .unwrap();
 
-        let repair = reconcile_offline_profile_bundles(&root).unwrap();
+        let repair = reconcile_offline_profile_bundles(&root, &[]).unwrap();
 
         assert_eq!(
             repair.removed,
@@ -1260,6 +1416,64 @@ mod tests {
         assert_eq!(
             manifest["dsh"]["profile"]["bundles"],
             serde_json::json!(["@deepseek-ai/dsh-base"])
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn offline_profile_bundle_repair_recovers_known_local_vibe_app_artifact() {
+        let root = setup("offline-known-vibe-artifact", &[]);
+        let app_state = root.join("home/hanamesh-home/data/hanamesh-apps/vibe/session.json");
+        fs::create_dir_all(app_state.parent().unwrap()).unwrap();
+        fs::write(&app_state, br#"{"session":"old"}"#).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{
+  "dependencies": {
+    "@hanamesh/app-vibe-trading": "0.1.0-rc.34",
+    "dsh-coding-subscription-oauth": "0.8.5"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "dsh-coding-subscription-oauth",
+        "@hanamesh/app-vibe-trading"
+      ]
+    }
+  }
+}"#,
+        )
+        .unwrap();
+        let recovery_roots =
+            vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/first-party-plugins")];
+
+        let repair = reconcile_offline_profile_bundles(&root, &recovery_roots).unwrap();
+
+        assert_eq!(
+            repair.materialized,
+            vec!["@hanamesh/app-vibe-trading".to_string()]
+        );
+        assert_eq!(repair.removed, vec!["dsh-coding-subscription-oauth"]);
+        assert!(root
+            .join("node_modules/@hanamesh/app-vibe-trading/package.json")
+            .is_file());
+        assert!(root
+            .join("node_modules/@hanamesh/app-vibe-trading/app.json")
+            .is_file());
+        assert_eq!(
+            fs::read_to_string(&app_state).unwrap(),
+            r#"{"session":"old"}"#
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["dependencies"]["@hanamesh/app-vibe-trading"],
+            "0.1.0-rc.34"
+        );
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            serde_json::json!(["@deepseek-ai/dsh-base", "@hanamesh/app-vibe-trading"])
         );
         fs::remove_dir_all(&root).ok();
     }
