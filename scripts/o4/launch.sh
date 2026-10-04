@@ -74,6 +74,7 @@ exec env -i \
   HOME="$home_dir" \
   DSH_HOME="$dsh_home" \
   HANAMESH_PORT="$port" \
+  O4_OFFLINE="${O4_OFFLINE:-0}" \
   DSH_TELEMETRY_DISABLED=1 \
   npm_config_cache="$npm_cache" \
   NPM_CONFIG_USERCONFIG="$home_dir/.npmrc" \
