@@ -29,7 +29,10 @@ pub async fn install_preinstall_plugins(
     install_ids: Vec<String>,
     uninstall_ids: Vec<String>,
 ) -> Result<(), String> {
-    reject_safe_profile_plugins(&crate::service::profile::active_profile(&app_handle), &install_ids)?;
+    reject_safe_profile_plugins(
+        &crate::service::profile::active_profile(&app_handle),
+        &install_ids,
+    )?;
     // 安装与卸载均为空：无需操作，直接标记完成
     if install_ids.is_empty() && uninstall_ids.is_empty() {
         let mut setting = config::get_store_dat_setting(&app_handle);
@@ -81,7 +84,8 @@ mod safe_preinstall_tests {
 
     #[test]
     fn safe_profile_rejects_core_before_install() {
-        let error = reject_safe_profile_plugins("safe", &["hanamesh-core".to_string()]).unwrap_err();
+        let error =
+            reject_safe_profile_plugins("safe", &["hanamesh-core".to_string()]).unwrap_err();
         assert!(error.starts_with("SAFE_PROFILE_PLUGIN_INSTALL_BLOCKED:"));
         assert!(reject_safe_profile_plugins("web", &["hanamesh-core".to_string()]).is_ok());
     }

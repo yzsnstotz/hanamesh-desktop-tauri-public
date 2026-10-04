@@ -136,7 +136,8 @@ pub(crate) async fn install_suite_baseline(
         new_process_owner(),
         true,
         Some(bundle),
-    ).await
+    )
+    .await
 }
 
 /// 内置插件启动自愈专用入口：取消信号会阻止被结束的 pnpm/dsh 进程再次进入
@@ -165,7 +166,9 @@ async fn install_with_cancel(
     // 单次读取预设并构建查找表，提升算法效率至 O(N)
     let mut presets = load_presets(app_handle);
     if let Some(bundle) = suite_bundle_override {
-        let preset = presets.iter_mut().find(|preset| preset.id == "hanamesh-core")
+        let preset = presets
+            .iter_mut()
+            .find(|preset| preset.id == "hanamesh-core")
             .ok_or("HANAMESH_SUITE_PRESET_MISSING: hanamesh-core")?;
         preset.bundled = Some(bundle);
     }

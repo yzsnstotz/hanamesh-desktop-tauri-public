@@ -89,16 +89,19 @@ pub fn status(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
         read_last_error(&profile_dir),
         rollback_available(&profile_dir),
     );
-    status.baseline_components = baseline_targets.iter().map(|target| HanameshSuiteComponent {
-        package: target.package.clone(),
-        current_version: None,
-        current_spec: None,
-        target_version: target.version.clone(),
-        target_artifact: target.artifact.clone(),
-        target_sha256: target.sha256.clone(),
-        installed: false,
-        up_to_date: false,
-    }).collect();
+    status.baseline_components = baseline_targets
+        .iter()
+        .map(|target| HanameshSuiteComponent {
+            package: target.package.clone(),
+            current_version: None,
+            current_spec: None,
+            target_version: target.version.clone(),
+            target_artifact: target.artifact.clone(),
+            target_sha256: target.sha256.clone(),
+            installed: false,
+            up_to_date: false,
+        })
+        .collect();
     status.source = format!(
         "LOCAL_BUNDLED_RESOURCE:{}",
         resources.join(FIRST_PARTY_DIR).display()
@@ -109,8 +112,14 @@ pub fn status(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
 pub async fn upgrade(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
     let current = status(app_handle)?;
     ensure_ordinary_profile(&current.profile)?;
-    if current.components.iter().any(|component| !component.installed) {
-        return Err("HANAMESH_SUITE_NOT_INSTALLED: install the bundled baseline suite first".to_string());
+    if current
+        .components
+        .iter()
+        .any(|component| !component.installed)
+    {
+        return Err(
+            "HANAMESH_SUITE_NOT_INSTALLED: install the bundled baseline suite first".to_string(),
+        );
     }
     let preset = suite_preset(app_handle)?;
     let bundle = preset.bundled.as_ref().ok_or_else(|| {
@@ -140,16 +149,25 @@ pub async fn install_baseline(app_handle: &AppHandle) -> Result<HanameshSuiteSta
     let current = status(app_handle)?;
     ensure_ordinary_profile(&current.profile)?;
     if !current.baseline_available {
-        return Err("HANAMESH_SUITE_BASELINE_UNAVAILABLE: the active profile already has suite components".to_string());
+        return Err(
+            "HANAMESH_SUITE_BASELINE_UNAVAILABLE: the active profile already has suite components"
+                .to_string(),
+        );
     }
     let preset = suite_preset(app_handle)?;
-    let bundle = preset.bundled.as_ref().ok_or_else(||
-        "HANAMESH_SUITE_BUNDLE_MISSING: hanamesh-core has no bundled closure".to_string())?;
+    let bundle = preset.bundled.as_ref().ok_or_else(|| {
+        "HANAMESH_SUITE_BUNDLE_MISSING: hanamesh-core has no bundled closure".to_string()
+    })?;
     let baseline = baseline_bundle(bundle);
     let resources = suite_resource_root(app_handle, bundle)?;
     let targets = target_components_from_bundle(&resources, &baseline)?;
     let profile_dir = plugin::profile_dir(app_handle);
-    create_suite_backup(&profile_dir)?;
+    prepare_baseline_backup(
+        &profile_dir,
+        &targets,
+        current.last_error.as_deref(),
+        current.rollback_available,
+    )?;
     if let Err(error) = validate_target_artifacts(&resources, &targets) {
         record_last_error(&profile_dir, &error);
         return Err(error);
@@ -174,15 +192,22 @@ fn ensure_ordinary_profile(profile: &str) -> Result<(), String> {
 fn baseline_bundle(current: &BundledPluginInfo) -> BundledPluginInfo {
     let mut baseline = current.clone();
     baseline.artifact = "hanamesh-core-0.2.0-rc.38.tgz".to_string();
-    baseline.sha256 = "fba4b67bbb39f83eee3d78b0c8acfcc31761292341cceaefa28d7e10ffff6059".to_string();
-    baseline.overrides.insert(USAGE_PACKAGE.to_string(), BundledArtifactInfo {
-        artifact: "hanamesh-usage-0.2.0-rc.9.tgz".to_string(),
-        sha256: "57733078cffecd546e6d970a23882fc8b21120f41c8022e0cdeb9eae3560881f".to_string(),
-    });
-    baseline.overrides.insert(APP_HOST_PACKAGE.to_string(), BundledArtifactInfo {
-        artifact: "hanamesh-dsh-app-host-0.1.0-rc.36.tgz".to_string(),
-        sha256: "4e7f6b137a5ffa1b1a71420f384bb4112bcb94e6f1ea12d18fff1ac75f8e5009".to_string(),
-    });
+    baseline.sha256 =
+        "fba4b67bbb39f83eee3d78b0c8acfcc31761292341cceaefa28d7e10ffff6059".to_string();
+    baseline.overrides.insert(
+        USAGE_PACKAGE.to_string(),
+        BundledArtifactInfo {
+            artifact: "hanamesh-usage-0.2.0-rc.9.tgz".to_string(),
+            sha256: "57733078cffecd546e6d970a23882fc8b21120f41c8022e0cdeb9eae3560881f".to_string(),
+        },
+    );
+    baseline.overrides.insert(
+        APP_HOST_PACKAGE.to_string(),
+        BundledArtifactInfo {
+            artifact: "hanamesh-dsh-app-host-0.1.0-rc.36.tgz".to_string(),
+            sha256: "4e7f6b137a5ffa1b1a71420f384bb4112bcb94e6f1ea12d18fff1ac75f8e5009".to_string(),
+        },
+    );
     baseline
 }
 
@@ -324,13 +349,16 @@ fn suite_status_for_profile(
     let dependencies = read_profile_dependencies(profile_dir);
     let overrides = read_workspace_overrides(profile_dir);
     let active_bundles = read_profile_bundles(profile_dir);
-    let core_active = dependencies.contains_key(ROOT_PACKAGE) && active_bundles.contains(ROOT_PACKAGE);
-    let suite_declared = targets.iter().any(|target|
-        dependencies.contains_key(&target.package) || overrides.contains_key(&target.package));
+    let core_active =
+        dependencies.contains_key(ROOT_PACKAGE) && active_bundles.contains(ROOT_PACKAGE);
+    let suite_declared = targets.iter().any(|target| {
+        dependencies.contains_key(&target.package) || overrides.contains_key(&target.package)
+    });
     let components: Vec<_> = targets
         .iter()
         .map(|target| {
-            let declared = dependencies.contains_key(&target.package) || overrides.contains_key(&target.package);
+            let declared = dependencies.contains_key(&target.package)
+                || overrides.contains_key(&target.package);
             let current_version = (core_active && declared)
                 .then(|| read_installed_version(profile_dir, &target.package))
                 .flatten();
@@ -359,16 +387,77 @@ fn suite_status_for_profile(
         })
         .collect();
     let upgrade_available = components.iter().any(|component| !component.up_to_date);
+    let baseline_retry = baseline_retry_from_backup(
+        profile_dir,
+        targets,
+        last_error.as_deref(),
+        rollback_available,
+    );
+    let baseline_available = profile != profile::SAFE_PROFILE
+        && if last_error.is_some() && rollback_available {
+            baseline_retry && components.iter().any(|component| !component.up_to_date)
+        } else {
+            !suite_declared
+        };
     HanameshSuiteStatus {
         profile: profile.to_string(),
         source: "LOCAL_BUNDLED_RESOURCE".to_string(),
         components,
         baseline_components: Vec::new(),
-        baseline_available: profile != profile::SAFE_PROFILE && !suite_declared,
+        baseline_available,
         upgrade_available,
         retry_available: last_error.is_some(),
         rollback_available,
         last_error,
+    }
+}
+
+fn baseline_retry_from_backup(
+    profile_dir: &Path,
+    targets: &[SuiteTargetComponent],
+    last_error: Option<&str>,
+    rollback_available: bool,
+) -> bool {
+    if last_error.is_none() || !rollback_available {
+        return false;
+    }
+    let backup = backup_path(profile_dir);
+    let Ok(manifest_content) = std::fs::read_to_string(backup.join(BACKUP_MANIFEST_FILE)) else {
+        return false;
+    };
+    let Ok(manifest) = serde_json::from_str::<SuiteBackupManifest>(&manifest_content) else {
+        return false;
+    };
+    if !manifest.files.iter().any(|file| file == "package.json")
+        || manifest.files.iter().any(|file| {
+            !PROFILE_MANIFEST_FILES.contains(&file.as_str()) || !backup.join(file).is_file()
+        })
+    {
+        return false;
+    }
+    let Ok(content) = std::fs::read_to_string(backup.join("package.json")) else {
+        return false;
+    };
+    if serde_json::from_str::<serde_json::Value>(&content).is_err() {
+        return false;
+    }
+    let dependencies = read_profile_dependencies(&backup);
+    let overrides = read_workspace_overrides(&backup);
+    !targets.iter().any(|target| {
+        dependencies.contains_key(&target.package) || overrides.contains_key(&target.package)
+    })
+}
+
+fn prepare_baseline_backup(
+    profile_dir: &Path,
+    targets: &[SuiteTargetComponent],
+    last_error: Option<&str>,
+    rollback_available: bool,
+) -> Result<(), String> {
+    if baseline_retry_from_backup(profile_dir, targets, last_error, rollback_available) {
+        Ok(())
+    } else {
+        create_suite_backup(profile_dir)
     }
 }
 
@@ -379,9 +468,15 @@ fn read_profile_bundles(profile_dir: &Path) -> HashSet<String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
         return HashSet::new();
     };
-    value.pointer("/dsh/profile/bundles")
+    value
+        .pointer("/dsh/profile/bundles")
         .and_then(serde_json::Value::as_array)
-        .map(|bundles| bundles.iter().filter_map(|value| value.as_str().map(str::to_string)).collect())
+        .map(|bundles| {
+            bundles
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -841,10 +936,15 @@ mod tests {
         fs::write(
             profile.join("node_modules/hanamesh-usage/package.json"),
             r#"{"name":"hanamesh-usage","version":"0.2.0-rc.10"}"#,
-        ).unwrap();
+        )
+        .unwrap();
 
         let status = suite_status_for_profile("safe", &profile, &targets, None, false);
-        let usage = status.components.iter().find(|item| item.package == USAGE_PACKAGE).unwrap();
+        let usage = status
+            .components
+            .iter()
+            .find(|item| item.package == USAGE_PACKAGE)
+            .unwrap();
         assert!(!usage.installed);
         assert!(!usage.up_to_date);
         assert_eq!(usage.current_version, None);
@@ -855,8 +955,137 @@ mod tests {
     }
 
     #[test]
+    fn partial_baseline_failure_still_routes_retry_to_baseline() {
+        let dir = temp_dir("partial-baseline-retry");
+        let targets = target_components_from_bundle(&dir, &combo_b_bundle(&dir)).unwrap();
+        let profile = dir.join("profile");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("package.json"), r#"{"dependencies":{},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}"#).unwrap();
+        create_suite_backup(&profile).unwrap();
+        fs::write(
+            profile.join("pnpm-workspace.yaml"),
+            r#"overrides:
+  hanamesh-usage: file:./.hanamesh-bundles/hanamesh-usage-0.2.0-rc.9.tgz
+  '@hanamesh/dsh-app-host': file:./.hanamesh-bundles/hanamesh-dsh-app-host-0.1.0-rc.36.tgz
+"#,
+        )
+        .unwrap();
+        record_last_error(
+            &profile,
+            "PREINSTALL_FAILED: simulated dsh plugin add failure",
+        );
+
+        let status = suite_status_for_profile(
+            "web",
+            &profile,
+            &targets,
+            read_last_error(&profile),
+            rollback_available(&profile),
+        );
+        assert!(status.retry_available);
+        assert!(status.baseline_available);
+        assert!(status
+            .components
+            .iter()
+            .all(|component| !component.installed));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn baseline_retry_preserves_original_backup_and_rollback_restores_manifests() {
+        let dir = temp_dir("baseline-rollback");
+        let targets = target_components_from_bundle(&dir, &combo_b_bundle(&dir)).unwrap();
+        let profile = dir.join("profile");
+        fs::create_dir_all(profile.join("node_modules/hanamesh-core")).unwrap();
+        fs::write(profile.join("package.json"), r#"{"dependencies":{},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}"#).unwrap();
+        create_suite_backup(&profile).unwrap();
+        let original = fs::read(backup_path(&profile).join("package.json")).unwrap();
+        fs::write(profile.join("package.json"), r#"{"dependencies":{"hanamesh-core":"file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","hanamesh-core"]}}}"#).unwrap();
+        fs::write(
+            profile.join("pnpm-workspace.yaml"),
+            r#"overrides:
+  hanamesh-usage: file:./.hanamesh-bundles/hanamesh-usage-0.2.0-rc.9.tgz
+"#,
+        )
+        .unwrap();
+        fs::write(
+            profile.join("node_modules/hanamesh-core/package.json"),
+            r#"{"name":"hanamesh-core","version":"0.2.0-rc.38"}"#,
+        )
+        .unwrap();
+        record_last_error(&profile, "PREINSTALL_FAILED: partial baseline install");
+
+        let status = suite_status_for_profile(
+            "web",
+            &profile,
+            &targets,
+            read_last_error(&profile),
+            rollback_available(&profile),
+        );
+        assert!(status.baseline_available);
+        assert!(status.components[0].installed);
+        assert!(!status.components[1].installed);
+        prepare_baseline_backup(
+            &profile,
+            &targets,
+            status.last_error.as_deref(),
+            status.rollback_available,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(backup_path(&profile).join("package.json")).unwrap(),
+            original
+        );
+
+        restore_suite_backup(&profile).unwrap();
+        clear_last_error(&profile);
+        assert_eq!(fs::read(profile.join("package.json")).unwrap(), original);
+        assert!(!profile.join("pnpm-workspace.yaml").exists());
+        let rolled_back = suite_status_for_profile(
+            "web",
+            &profile,
+            &targets,
+            None,
+            rollback_available(&profile),
+        );
+        assert!(rolled_back.baseline_available);
+        assert!(rolled_back
+            .components
+            .iter()
+            .all(|component| !component.installed));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_upgrade_backup_does_not_route_retry_to_baseline() {
+        let dir = temp_dir("upgrade-retry-route");
+        let targets = target_components_from_bundle(&dir, &combo_b_bundle(&dir)).unwrap();
+        let profile = dir.join("profile");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("package.json"), r#"{"dependencies":{"hanamesh-core":"file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz"},"dsh":{"profile":{"bundles":["hanamesh-core"]}}}"#).unwrap();
+        create_suite_backup(&profile).unwrap();
+        fs::write(
+            profile.join("package.json"),
+            r#"{"dependencies":{},"dsh":{"profile":{"bundles":[]}}}"#,
+        )
+        .unwrap();
+        record_last_error(&profile, "PREINSTALL_FAILED: partial upgrade");
+
+        let status = suite_status_for_profile(
+            "web",
+            &profile,
+            &targets,
+            read_last_error(&profile),
+            rollback_available(&profile),
+        );
+        assert!(!status.baseline_available);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn safe_profile_cannot_install_or_upgrade_suite() {
-        assert!(ensure_ordinary_profile("safe").unwrap_err()
+        assert!(ensure_ordinary_profile("safe")
+            .unwrap_err()
             .starts_with("SAFE_PROFILE_PLUGIN_INSTALL_BLOCKED:"));
         assert!(ensure_ordinary_profile("web").is_ok());
     }
@@ -870,8 +1099,11 @@ mod tests {
         fs::create_dir_all(profile.join("node_modules/hanamesh-core")).unwrap();
         fs::write(profile.join("package.json"),
             r#"{"dependencies":{"hanamesh-core":"file:./core.tgz"},"dsh":{"profile":{"bundles":["hanamesh-core"]}}}"#).unwrap();
-        fs::write(profile.join("node_modules/hanamesh-core/package.json"),
-            r#"{"name":"wrong-package","version":"0.2.0-rc.46"}"#).unwrap();
+        fs::write(
+            profile.join("node_modules/hanamesh-core/package.json"),
+            r#"{"name":"wrong-package","version":"0.2.0-rc.46"}"#,
+        )
+        .unwrap();
 
         let status = suite_status_for_profile("web", &profile, &targets, None, false);
         assert!(!status.components[0].installed);
@@ -888,13 +1120,22 @@ mod tests {
         for (name, package, version) in [
             ("hanamesh-core-0.2.0-rc.38.tgz", ROOT_PACKAGE, "0.2.0-rc.38"),
             ("hanamesh-usage-0.2.0-rc.9.tgz", USAGE_PACKAGE, "0.2.0-rc.9"),
-            ("hanamesh-dsh-app-host-0.1.0-rc.36.tgz", APP_HOST_PACKAGE, "0.1.0-rc.36"),
+            (
+                "hanamesh-dsh-app-host-0.1.0-rc.36.tgz",
+                APP_HOST_PACKAGE,
+                "0.1.0-rc.36",
+            ),
         ] {
             write_package_tgz(&artifacts, name, package, version);
         }
         let targets = target_components_from_bundle(&dir, &baseline).unwrap();
-        assert_eq!(targets.iter().map(|target| target.version.as_str()).collect::<Vec<_>>(),
-            vec!["0.2.0-rc.38", "0.2.0-rc.9", "0.1.0-rc.36"]);
+        assert_eq!(
+            targets
+                .iter()
+                .map(|target| target.version.as_str())
+                .collect::<Vec<_>>(),
+            vec!["0.2.0-rc.38", "0.2.0-rc.9", "0.1.0-rc.36"]
+        );
         assert!(targets.iter().all(|target| target.sha256.len() == 64));
         let _ = fs::remove_dir_all(dir);
     }
