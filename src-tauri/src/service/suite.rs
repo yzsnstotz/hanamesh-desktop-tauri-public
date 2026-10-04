@@ -111,16 +111,6 @@ pub fn status(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
 
 pub async fn upgrade(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, String> {
     let current = status(app_handle)?;
-    ensure_ordinary_profile(&current.profile)?;
-    if current
-        .components
-        .iter()
-        .any(|component| !component.installed)
-    {
-        return Err(
-            "HANAMESH_SUITE_NOT_INSTALLED: install the bundled baseline suite first".to_string(),
-        );
-    }
     let preset = suite_preset(app_handle)?;
     let bundle = preset.bundled.as_ref().ok_or_else(|| {
         "HANAMESH_SUITE_BUNDLE_MISSING: hanamesh-core has no bundled closure".to_string()
@@ -128,7 +118,8 @@ pub async fn upgrade(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, Stri
     let resources = suite_resource_root(app_handle, bundle)?;
     let targets = target_components_from_bundle(&resources, bundle)?;
     let profile_dir = plugin::profile_dir(app_handle);
-    create_suite_backup(&profile_dir)?;
+    let retrying = authorize_upgrade_attempt(&current, &profile_dir, &targets)?;
+    prepare_upgrade_backup(&profile_dir, retrying)?;
 
     if let Err(error) = validate_target_artifacts(&resources, &targets) {
         record_last_error(&profile_dir, &error);
@@ -418,34 +409,44 @@ fn baseline_retry_from_backup(
     last_error: Option<&str>,
     rollback_available: bool,
 ) -> bool {
-    if last_error.is_none() || !rollback_available {
+    if last_error.is_none() {
         return false;
+    }
+    let Some(backup) = validated_suite_backup_path(profile_dir, rollback_available) else {
+        return false;
+    };
+    let dependencies = read_profile_dependencies(&backup);
+    let overrides = read_workspace_overrides(&backup);
+    !targets.iter().any(|target| {
+        dependencies.contains_key(&target.package) || overrides.contains_key(&target.package)
+    })
+}
+
+fn validated_suite_backup_path(profile_dir: &Path, rollback_available: bool) -> Option<PathBuf> {
+    if !rollback_available {
+        return None;
     }
     let backup = backup_path(profile_dir);
     let Ok(manifest_content) = std::fs::read_to_string(backup.join(BACKUP_MANIFEST_FILE)) else {
-        return false;
+        return None;
     };
     let Ok(manifest) = serde_json::from_str::<SuiteBackupManifest>(&manifest_content) else {
-        return false;
+        return None;
     };
     if !manifest.files.iter().any(|file| file == "package.json")
         || manifest.files.iter().any(|file| {
             !PROFILE_MANIFEST_FILES.contains(&file.as_str()) || !backup.join(file).is_file()
         })
     {
-        return false;
+        return None;
     }
     let Ok(content) = std::fs::read_to_string(backup.join("package.json")) else {
-        return false;
+        return None;
     };
     if serde_json::from_str::<serde_json::Value>(&content).is_err() {
-        return false;
+        return None;
     }
-    let dependencies = read_profile_dependencies(&backup);
-    let overrides = read_workspace_overrides(&backup);
-    !targets.iter().any(|target| {
-        dependencies.contains_key(&target.package) || overrides.contains_key(&target.package)
-    })
+    Some(backup)
 }
 
 fn prepare_baseline_backup(
@@ -456,6 +457,53 @@ fn prepare_baseline_backup(
 ) -> Result<(), String> {
     if baseline_retry_from_backup(profile_dir, targets, last_error, rollback_available) {
         Ok(())
+    } else {
+        create_suite_backup(profile_dir)
+    }
+}
+
+fn authorize_upgrade_attempt(
+    current: &HanameshSuiteStatus,
+    profile_dir: &Path,
+    targets: &[SuiteTargetComponent],
+) -> Result<bool, String> {
+    ensure_ordinary_profile(&current.profile)?;
+    if upgrade_retry_from_backup(profile_dir, targets, current) {
+        return Ok(true);
+    }
+    if current
+        .components
+        .iter()
+        .all(|component| component.installed)
+    {
+        return Ok(false);
+    }
+    Err("HANAMESH_SUITE_NOT_INSTALLED: install the bundled baseline suite first".to_string())
+}
+
+fn upgrade_retry_from_backup(
+    profile_dir: &Path,
+    targets: &[SuiteTargetComponent],
+    current: &HanameshSuiteStatus,
+) -> bool {
+    if current.last_error.is_none() {
+        return false;
+    }
+    let Some(backup) = validated_suite_backup_path(profile_dir, current.rollback_available) else {
+        return false;
+    };
+    let dependencies = read_profile_dependencies(&backup);
+    let overrides = read_workspace_overrides(&backup);
+    let bundles = read_profile_bundles(&backup);
+    bundles.contains(ROOT_PACKAGE)
+        && targets.iter().all(|target| {
+            dependencies.contains_key(&target.package) || overrides.contains_key(&target.package)
+        })
+}
+
+fn prepare_upgrade_backup(profile_dir: &Path, retrying: bool) -> Result<(), String> {
+    if retrying {
+        restore_suite_backup(profile_dir)
     } else {
         create_suite_backup(profile_dir)
     }
@@ -1079,6 +1127,116 @@ mod tests {
             rollback_available(&profile),
         );
         assert!(!status.baseline_available);
+        assert!(authorize_upgrade_attempt(&status, &profile, &targets)
+            .unwrap_err()
+            .starts_with("HANAMESH_SUITE_NOT_INSTALLED:"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn partial_upgrade_retry_restores_complete_a_without_replacing_rollback_backup() {
+        let dir = temp_dir("partial-upgrade-retry");
+        let targets = target_components_from_bundle(&dir, &combo_b_bundle(&dir)).unwrap();
+        let profile = dir.join("profile");
+        fs::create_dir_all(profile.join("node_modules/hanamesh-core")).unwrap();
+        fs::create_dir_all(profile.join("node_modules/hanamesh-usage")).unwrap();
+        fs::create_dir_all(profile.join("node_modules/@hanamesh/dsh-app-host")).unwrap();
+        let original = r#"{"dependencies":{"hanamesh-core":"file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.38.tgz","hanamesh-usage":"file:./.hanamesh-bundles/hanamesh-usage-0.2.0-rc.9.tgz","@hanamesh/dsh-app-host":"file:./.hanamesh-bundles/hanamesh-dsh-app-host-0.1.0-rc.36.tgz"},"dsh":{"profile":{"bundles":["hanamesh-core"]}}}"#;
+        let original_workspace = r#"overrides:
+  hanamesh-usage: file:./.hanamesh-bundles/hanamesh-usage-0.2.0-rc.9.tgz
+  '@hanamesh/dsh-app-host': file:./.hanamesh-bundles/hanamesh-dsh-app-host-0.1.0-rc.36.tgz
+"#;
+        fs::write(profile.join("package.json"), original).unwrap();
+        fs::write(profile.join("pnpm-workspace.yaml"), original_workspace).unwrap();
+        for (package, version) in [
+            (ROOT_PACKAGE, "0.2.0-rc.38"),
+            (USAGE_PACKAGE, "0.2.0-rc.9"),
+            (APP_HOST_PACKAGE, "0.1.0-rc.36"),
+        ] {
+            fs::write(
+                profile
+                    .join("node_modules")
+                    .join(package)
+                    .join("package.json"),
+                format!(r#"{{"name":"{package}","version":"{version}"}}"#),
+            )
+            .unwrap();
+        }
+        let before = suite_status_for_profile("web", &profile, &targets, None, false);
+        assert!(before
+            .components
+            .iter()
+            .all(|component| component.installed));
+        create_suite_backup(&profile).unwrap();
+        fs::write(
+            profile.join("package.json"),
+            r#"{"dependencies":{},"dsh":{"profile":{"bundles":[]}}}"#,
+        )
+        .unwrap();
+        fs::write(profile.join("pnpm-workspace.yaml"), "overrides: {}\n").unwrap();
+        record_last_error(&profile, "PREINSTALL_FAILED: partial B upgrade");
+
+        let failed = suite_status_for_profile(
+            "web",
+            &profile,
+            &targets,
+            read_last_error(&profile),
+            rollback_available(&profile),
+        );
+        assert!(!failed.baseline_available);
+        assert!(failed.retry_available);
+        assert!(failed
+            .components
+            .iter()
+            .all(|component| !component.installed));
+        let retrying = authorize_upgrade_attempt(&failed, &profile, &targets).unwrap();
+        assert!(retrying);
+        prepare_upgrade_backup(&profile, retrying).unwrap();
+        assert_eq!(
+            fs::read_to_string(profile.join("package.json")).unwrap(),
+            original
+        );
+        assert_eq!(
+            fs::read_to_string(profile.join("pnpm-workspace.yaml")).unwrap(),
+            original_workspace
+        );
+        assert_eq!(
+            fs::read_to_string(backup_path(&profile).join("package.json")).unwrap(),
+            original
+        );
+
+        fs::write(
+            profile.join("package.json"),
+            r#"{"dependencies":{"hanamesh-core":"file:./.hanamesh-bundles/hanamesh-core-0.2.0-rc.46.tgz"},"dsh":{"profile":{"bundles":["hanamesh-core"]}}}"#,
+        )
+        .unwrap();
+        restore_suite_backup(&profile).unwrap();
+        assert_eq!(
+            fs::read_to_string(profile.join("package.json")).unwrap(),
+            original
+        );
+        assert_eq!(
+            fs::read_to_string(profile.join("pnpm-workspace.yaml")).unwrap(),
+            original_workspace
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn safe_and_empty_profiles_cannot_directly_upgrade() {
+        let dir = temp_dir("upgrade-guard");
+        let targets = target_components_from_bundle(&dir, &combo_b_bundle(&dir)).unwrap();
+        let profile = dir.join("profile");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+        let empty = suite_status_for_profile("web", &profile, &targets, None, false);
+        assert!(authorize_upgrade_attempt(&empty, &profile, &targets)
+            .unwrap_err()
+            .starts_with("HANAMESH_SUITE_NOT_INSTALLED:"));
+        let safe = suite_status_for_profile("safe", &profile, &targets, None, false);
+        assert!(authorize_upgrade_attempt(&safe, &profile, &targets)
+            .unwrap_err()
+            .starts_with("SAFE_PROFILE_PLUGIN_INSTALL_BLOCKED:"));
         let _ = fs::remove_dir_all(dir);
     }
 
