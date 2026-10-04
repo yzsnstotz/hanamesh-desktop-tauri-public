@@ -110,7 +110,18 @@ fn transient_fs_retry_delay(retry: usize) -> std::time::Duration {
 }
 
 pub async fn install(app_handle: &AppHandle, ids: &[String]) -> Result<(), String> {
-    install_with_cancel(app_handle, ids, None, new_process_owner()).await
+    install_with_cancel(app_handle, ids, None, new_process_owner(), false).await
+}
+
+pub(crate) async fn install_suite_upgrade(app_handle: &AppHandle) -> Result<(), String> {
+    install_with_cancel(
+        app_handle,
+        &["hanamesh-core".to_string()],
+        None,
+        new_process_owner(),
+        true,
+    )
+    .await
 }
 
 /// 内置插件启动自愈专用入口：取消信号会阻止被结束的 pnpm/dsh 进程再次进入
@@ -121,7 +132,7 @@ pub(crate) async fn install_internal(
     cancel: tokio::sync::watch::Receiver<bool>,
     owner: ProcessOwner,
 ) -> Result<(), String> {
-    install_with_cancel(app_handle, ids, Some(cancel), owner).await
+    install_with_cancel(app_handle, ids, Some(cancel), owner, false).await
 }
 
 async fn install_with_cancel(
@@ -129,6 +140,7 @@ async fn install_with_cancel(
     ids: &[String],
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     owner: ProcessOwner,
+    suite_upgrade: bool,
 ) -> Result<(), String> {
     if ids.is_empty() {
         return Err("PREINSTALL_EMPTY: no plugins selected".to_string());
@@ -185,6 +197,21 @@ async fn install_with_cancel(
             needs_git = true;
         }
         specs.push(shell_quote_spec(&raw));
+    }
+
+    if suite_upgrade {
+        let preserved =
+            offline::prepare_suite_existing_dependencies(app_handle, &offline_overrides)?;
+        offline_overrides.extend(preserved);
+        // pnpm treats the suite's private component dependencies as direct profile
+        // resolution inputs even when workspace overrides point to local tgz files.
+        // Pin their root specs too; reconcile_bundled_profile removes duplicate
+        // loader entries after DSH installs them.
+        for package in ["hanamesh-usage", "@hanamesh/dsh-app-host"] {
+            if let Some(spec) = offline_overrides.get(package) {
+                offline_support_dependencies.insert(package.to_string(), spec.clone());
+            }
+        }
     }
 
     // git 托管插件安装前预检（issue #369）：Linux/macOS 完全依赖系统 git（不在
@@ -263,7 +290,13 @@ async fn install_with_cancel(
         }
     }
 
-    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm);
+    let mut envs = build_plugin_envs(app_handle, prefer_bundled_pnpm);
+    if suite_upgrade {
+        // A suite upgrade is sourced from its byte-frozen local closure. An incomplete
+        // closure must fail visibly instead of silently querying a public registry.
+        envs.insert("npm_config_offline".to_string(), "true".to_string());
+        envs.insert("pnpm_config_offline".to_string(), "true".to_string());
+    }
 
     // 拼装命令行参数
     let mut args = vec![

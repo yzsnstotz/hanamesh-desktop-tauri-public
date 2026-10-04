@@ -16,6 +16,43 @@ use crate::service::plugin::preset::{BundledPluginInfo, PreinstallPluginInfo};
 const BUNDLED_RESOURCE_DIR: &str = "first-party-plugins";
 const STABLE_PROFILE_DIR: &str = ".hanamesh-bundles";
 
+// The suite upgrade re-resolves every direct dependency in the existing DSH profile.
+// These frozen packages keep the previously installed Vibe and OAuth plugin usable
+// while the suite itself moves to its new local tgz closure.
+struct PreservedSuiteArtifact {
+    package: &'static str,
+    version: &'static str,
+    artifact: &'static str,
+    sha256: &'static str,
+}
+
+const VIBE_ARTIFACT: PreservedSuiteArtifact = PreservedSuiteArtifact {
+    package: "@hanamesh/app-vibe-trading",
+    version: "0.1.0-rc.34",
+    artifact: "hanamesh-app-vibe-trading-0.1.0-rc.34.tgz",
+    sha256: "bc5d3a22f19e73298d28784f218350072aa212c79f3ddaa1c98e864ecca0df60",
+};
+const OAUTH_ARTIFACTS: &[PreservedSuiteArtifact] = &[
+    PreservedSuiteArtifact {
+        package: "dsh-coding-subscription-oauth",
+        version: "0.8.5",
+        artifact: "dsh-coding-subscription-oauth-0.8.5.tgz",
+        sha256: "9a54446fe09b3b09ccb03a27183e44747d03f94cb74414ff3d45d63bb9fd35f1",
+    },
+    PreservedSuiteArtifact {
+        package: "dsh-coding-oauth-core",
+        version: "0.1.2",
+        artifact: "dsh-coding-oauth-core-0.1.2.tgz",
+        sha256: "4a5ab50424e4e70ea20bdf863e0b76e580fa5067c5a01d34f789dc6f8a7c81f8",
+    },
+    PreservedSuiteArtifact {
+        package: "undici",
+        version: "7.29.0",
+        artifact: "undici-7.29.0.tgz",
+        sha256: "ec2005d822734765fc08c3ee5d50b1f720bf1c3fc6235ab028e5cc61c85a3a70",
+    },
+];
+
 pub(super) struct PreparedOfflineInstall {
     pub(super) spec: String,
     pub(super) overrides: HashMap<String, String>,
@@ -213,6 +250,168 @@ fn resource_roots(app_handle: &AppHandle) -> Vec<PathBuf> {
     }
     roots.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"));
     roots
+}
+
+pub(crate) fn prepare_suite_existing_dependencies(
+    app_handle: &AppHandle,
+    suite_overrides: &HashMap<String, String>,
+) -> Result<HashMap<String, String>, String> {
+    prepare_suite_existing_dependencies_at(
+        &profile_dir(app_handle),
+        &resource_roots(app_handle),
+        suite_overrides,
+    )
+}
+
+fn prepare_suite_existing_dependencies_at(
+    profile: &Path,
+    roots: &[PathBuf],
+    suite_overrides: &HashMap<String, String>,
+) -> Result<HashMap<String, String>, String> {
+    let path = profile.join("package.json");
+    let content = std::fs::read_to_string(&path).map_err(|error| {
+        format!(
+            "SUITE_PROFILE_MANIFEST_READ_FAILED: {}: {error}",
+            path.display()
+        )
+    })?;
+    let mut manifest: serde_json::Value = serde_json::from_str(&content)
+        .map_err(|error| format!("SUITE_PROFILE_MANIFEST_INVALID: {error}"))?;
+    let dependencies = manifest
+        .get_mut("dependencies")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or("SUITE_PROFILE_DEPENDENCIES_INVALID: dependencies must be an object")?;
+
+    let mut preserve = Vec::new();
+    for (package, value) in dependencies.iter() {
+        let spec = value.as_str().ok_or_else(|| {
+            format!("SUITE_PROFILE_DEPENDENCY_INVALID: {package} has a non-string spec")
+        })?;
+        if package == "hanamesh-core" || is_local_suite_dependency(spec) {
+            continue;
+        }
+        if let Some(local) = suite_overrides.get(package) {
+            preserve.push((package.clone(), local.clone()));
+            continue;
+        }
+        let artifact = if package == VIBE_ARTIFACT.package && spec == VIBE_ARTIFACT.version {
+            Some(&VIBE_ARTIFACT)
+        } else {
+            OAUTH_ARTIFACTS
+                .first()
+                .filter(|artifact| package == artifact.package && spec == artifact.version)
+        };
+        let Some(artifact) = artifact else {
+            return Err(format!(
+                "SUITE_LOCAL_CLOSURE_UNAVAILABLE: {package}@{spec} has no frozen local artifact"
+            ));
+        };
+        preserve.push((package.clone(), bundled_profile_spec(artifact.artifact)?));
+    }
+
+    let mut artifacts = Vec::new();
+    if preserve
+        .iter()
+        .any(|(package, _)| package == VIBE_ARTIFACT.package)
+    {
+        artifacts.push(&VIBE_ARTIFACT);
+    }
+    if preserve
+        .iter()
+        .any(|(package, _)| package == OAUTH_ARTIFACTS[0].package)
+    {
+        artifacts.extend(OAUTH_ARTIFACTS);
+    }
+    let mut sources = Vec::new();
+    for artifact in &artifacts {
+        let source = roots
+            .iter()
+            .map(|root| root.join(BUNDLED_RESOURCE_DIR).join(artifact.artifact))
+            .find(|path| path.is_file())
+            .ok_or_else(|| {
+                format!(
+                    "SUITE_LOCAL_CLOSURE_MISSING: {} is absent from packaged resources",
+                    artifact.artifact
+                )
+            })?;
+        verify_bundled_artifact(&source, artifact.sha256)?;
+        verify_preserved_package_identity(&source, artifact)?;
+        sources.push((artifact, source));
+    }
+    for (artifact, source) in &sources {
+        materialize_verified_artifact(
+            source,
+            &profile.join(STABLE_PROFILE_DIR).join(artifact.artifact),
+            artifact.sha256,
+        )?;
+    }
+
+    let mut overrides = HashMap::new();
+    for (package, spec) in preserve {
+        dependencies.insert(package.clone(), serde_json::Value::String(spec.clone()));
+        overrides.insert(package, spec);
+    }
+    for artifact in artifacts {
+        overrides.insert(
+            artifact.package.to_string(),
+            bundled_profile_spec(artifact.artifact)?,
+        );
+    }
+    if !overrides.is_empty() {
+        let rendered = serde_json::to_string_pretty(&manifest)
+            .map_err(|error| format!("SUITE_PROFILE_MANIFEST_RENDER_FAILED: {error}"))?;
+        write_manifest_atomically(&path, &format!("{rendered}\n"))?;
+    }
+    Ok(overrides)
+}
+
+fn is_local_suite_dependency(spec: &str) -> bool {
+    spec.starts_with("file:") || spec.starts_with("link:") || spec.starts_with("workspace:")
+}
+
+fn verify_preserved_package_identity(
+    archive: &Path,
+    expected: &PreservedSuiteArtifact,
+) -> Result<(), String> {
+    let file = std::fs::File::open(archive).map_err(|error| {
+        format!(
+            "SUITE_LOCAL_CLOSURE_READ_FAILED: {}: {error}",
+            archive.display()
+        )
+    })?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    for entry in tar
+        .entries()
+        .map_err(|error| format!("SUITE_LOCAL_CLOSURE_TAR_INVALID: {error}"))?
+    {
+        let mut entry =
+            entry.map_err(|error| format!("SUITE_LOCAL_CLOSURE_TAR_INVALID: {error}"))?;
+        if entry.path().ok().as_deref() != Some(Path::new("package/package.json")) {
+            continue;
+        }
+        if entry.size() > 1024 * 1024 {
+            return Err("SUITE_LOCAL_CLOSURE_MANIFEST_TOO_LARGE".to_string());
+        }
+        let mut bytes = Vec::new();
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("SUITE_LOCAL_CLOSURE_TAR_INVALID: {error}"))?;
+        let manifest: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("SUITE_LOCAL_CLOSURE_MANIFEST_INVALID: {error}"))?;
+        if manifest["name"] == expected.package && manifest["version"] == expected.version {
+            return Ok(());
+        }
+        return Err(format!(
+            "SUITE_LOCAL_CLOSURE_PACKAGE_MISMATCH: {} expected {}@{}",
+            archive.display(),
+            expected.package,
+            expected.version
+        ));
+    }
+    Err(format!(
+        "SUITE_LOCAL_CLOSURE_MANIFEST_MISSING: {}",
+        archive.display()
+    ))
 }
 
 /// 若预设声明了随包闭包，定位发布资源、校验并复制进当前 profile；普通预设返回 None。
@@ -858,6 +1057,84 @@ mod tests {
     }
 
     #[test]
+    fn suite_upgrade_pins_existing_vibe_and_oauth_without_dropping_bundles() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let profile =
+            std::env::temp_dir().join(format!("hanamesh-suite-preserve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&profile);
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest = serde_json::json!({
+            "dependencies": {
+                "hanamesh-core": "file:./.hanamesh-bundles/old-core.tgz",
+                "@hanamesh/app-vibe-trading": "0.1.0-rc.34",
+                "dsh-coding-subscription-oauth": "0.8.5"
+            },
+            "dsh": {"profile": {"bundles": [
+                "hanamesh-core", "@hanamesh/app-vibe-trading", "dsh-coding-subscription-oauth"
+            ]}}
+        });
+        std::fs::write(profile.join("package.json"), manifest.to_string()).unwrap();
+
+        let overrides = prepare_suite_existing_dependencies_at(
+            &profile,
+            &[root.join("resources")],
+            &HashMap::new(),
+        )
+        .unwrap();
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(profile.join("package.json")).unwrap()).unwrap();
+        assert_eq!(
+            after["dsh"]["profile"]["bundles"],
+            manifest["dsh"]["profile"]["bundles"]
+        );
+        assert_eq!(
+            after["dependencies"]["@hanamesh/app-vibe-trading"],
+            "file:./.hanamesh-bundles/hanamesh-app-vibe-trading-0.1.0-rc.34.tgz"
+        );
+        assert_eq!(
+            after["dependencies"]["dsh-coding-subscription-oauth"],
+            "file:./.hanamesh-bundles/dsh-coding-subscription-oauth-0.8.5.tgz"
+        );
+        assert_eq!(
+            overrides["dsh-coding-oauth-core"],
+            "file:./.hanamesh-bundles/dsh-coding-oauth-core-0.1.2.tgz"
+        );
+        assert_eq!(
+            overrides["undici"],
+            "file:./.hanamesh-bundles/undici-7.29.0.tgz"
+        );
+        assert!(profile
+            .join(".hanamesh-bundles/undici-7.29.0.tgz")
+            .is_file());
+        let _ = std::fs::remove_dir_all(profile);
+    }
+
+    #[test]
+    fn suite_upgrade_rejects_unclosed_registry_dependency_without_manifest_mutation() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let profile =
+            std::env::temp_dir().join(format!("hanamesh-suite-unclosed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&profile);
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest = r#"{"dependencies":{"hanamesh-core":"file:./old.tgz","another-plugin":"1.2.3"},"dsh":{"profile":{"bundles":["hanamesh-core","another-plugin"]}}}"#;
+        std::fs::write(profile.join("package.json"), manifest).unwrap();
+
+        let error = prepare_suite_existing_dependencies_at(
+            &profile,
+            &[root.join("resources")],
+            &HashMap::new(),
+        )
+        .unwrap_err();
+        assert!(error.contains("SUITE_LOCAL_CLOSURE_UNAVAILABLE"));
+        assert!(error.contains("another-plugin"));
+        assert_eq!(
+            std::fs::read_to_string(profile.join("package.json")).unwrap(),
+            manifest
+        );
+        let _ = std::fs::remove_dir_all(profile);
+    }
+
+    #[test]
     fn upgrading_core_does_not_load_its_app_host_twice_from_a_legacy_profile() {
         let suite = BundledPluginInfo {
             package: "hanamesh-core".to_string(),
@@ -882,13 +1159,15 @@ mod tests {
                 "@hanamesh/app-vibe-trading", "@hanamesh/dsh-app-host"
             ]}}
         });
-        let rendered = remove_bundled_override_root_entries(&before.to_string(), &[suite.clone()])
-            .unwrap();
+        let rendered =
+            remove_bundled_override_root_entries(&before.to_string(), &[suite.clone()]).unwrap();
         let after: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(
             after["dsh"]["profile"]["bundles"],
             serde_json::json!([
-                "@deepseek-ai/dsh-base", "hanamesh-core", "@hanamesh/app-vibe-trading"
+                "@deepseek-ai/dsh-base",
+                "hanamesh-core",
+                "@hanamesh/app-vibe-trading"
             ])
         );
         assert_eq!(after["dependencies"], before["dependencies"]);

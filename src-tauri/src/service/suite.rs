@@ -108,8 +108,7 @@ pub async fn upgrade(app_handle: &AppHandle) -> Result<HanameshSuiteStatus, Stri
         return Err(error);
     }
 
-    let ids = vec![ROOT_PACKAGE.to_string()];
-    if let Err(error) = plugin::install(app_handle, &ids).await {
+    if let Err(error) = plugin::install_suite_upgrade(app_handle).await {
         record_last_error(&profile_dir, &error);
         return Err(error);
     }
