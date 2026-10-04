@@ -67,6 +67,24 @@ fn record_missing(app_handle: &AppHandle, ids: &[String], detail: &str) {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PresetRepairPlan {
+    PnpmInstall,
+    SkipOffline,
+}
+
+fn preset_repair_plan(o4_offline: bool) -> PresetRepairPlan {
+    if o4_offline {
+        PresetRepairPlan::SkipOffline
+    } else {
+        PresetRepairPlan::PnpmInstall
+    }
+}
+
+fn current_preset_repair_plan() -> PresetRepairPlan {
+    preset_repair_plan(std::env::var("O4_OFFLINE").as_deref() == Ok("1"))
+}
+
 /// 启动前调用：核对并修复预装插件完整性。最佳努力：失败只返回 Err（调用方告警）。
 pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), String> {
     let presets = load_presets(app_handle);
@@ -101,6 +119,15 @@ pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), 
         "PRESET_PLUGIN_INTEGRITY: {} preset plugin(s) referenced by profile but missing from node_modules: {missing:?}",
         missing.len()
     );
+
+    if current_preset_repair_plan() == PresetRepairPlan::SkipOffline {
+        let detail = format!(
+            "PRESET_PLUGIN_REPAIR_SKIPPED_OFFLINE: O4_OFFLINE=1; missing preset plugin artifacts were recorded and startup will continue without pnpm repair: {missing:?}"
+        );
+        log::warn!("{detail}");
+        record_missing(app_handle, &missing, &detail);
+        return Ok(());
+    }
 
     // 修复：在 profile 目录以现有 manifest + lockfile 为准执行 `pnpm install`，
     // 重建 node_modules 依赖图（不解析新版本）。修复失败不阻断启动，给缺失插件
@@ -413,5 +440,11 @@ mod tests {
         );
         assert_eq!(missing, vec!["dsh-session-context-menu"]);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn offline_preset_repair_skips_pnpm_before_launch() {
+        assert_eq!(preset_repair_plan(true), PresetRepairPlan::SkipOffline);
+        assert_eq!(preset_repair_plan(false), PresetRepairPlan::PnpmInstall);
     }
 }
