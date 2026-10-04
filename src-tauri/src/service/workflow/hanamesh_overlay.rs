@@ -13,11 +13,12 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use url::Url;
 
 const CATALOG_SOURCE: &str = "https://market.hanamesh.com/catalog-source.json";
 const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
+const OFFLINE_LIBRARY_CATALOG: &str = "hanamesh-library-offline-catalog.json";
 const NPMRC_BEGIN: &str = "# BEGIN HANAMESH LIBRARY REGISTRY";
 const NPMRC_END: &str = "# END HANAMESH LIBRARY REGISTRY";
 
@@ -48,6 +49,8 @@ struct LibrarySource<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Library<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fixture: Option<&'a str>,
     sources: Vec<LibrarySource<'a>>,
     profile_dir: String,
     profile_name: &'a str,
@@ -429,12 +432,14 @@ fn render(
     node: &Path,
     dsh: &Path,
     settings: &LibrarySettings,
+    library_fixture: Option<&str>,
     user_config: Option<serde_yaml::Mapping>,
 ) -> Result<String, String> {
     let shell = serde_yaml::to_value(AppHostConfig {
         frame_ancestors: shell_webview_origins(),
         node_binary: node.to_string_lossy().into_owned(),
         library: Library {
+            fixture: library_fixture,
             sources: vec![LibrarySource {
                 manifest_url: CATALOG_SOURCE,
                 enabled: true,
@@ -688,6 +693,33 @@ fn relocate_app_host_data_dirs(dsh_home: &Path, data_root: &Path) -> Result<usiz
     Ok(relocations.len())
 }
 
+fn library_fixture_candidates(app: &AppHandle) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(root) = app.path().resource_dir() {
+        candidates.push(root.join("resources").join(OFFLINE_LIBRARY_CATALOG));
+        candidates.push(root.join(OFFLINE_LIBRARY_CATALOG));
+    }
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join(OFFLINE_LIBRARY_CATALOG),
+    );
+    candidates
+}
+
+fn offline_library_fixture(app: &AppHandle) -> Option<PathBuf> {
+    if std::env::var("O4_OFFLINE").as_deref() != Ok("1") {
+        return None;
+    }
+    let found = library_fixture_candidates(app)
+        .into_iter()
+        .find(|path| path.is_file());
+    if found.is_none() {
+        log::warn!("HANAMESH_LIBRARY_OFFLINE_FIXTURE_MISSING: {OFFLINE_LIBRARY_CATALOG}");
+    }
+    found
+}
+
 pub fn write_if_installed(
     app: &AppHandle,
     profile_name: &str,
@@ -721,12 +753,16 @@ pub fn write_if_installed(
     if relocated > 0 {
         log::info!("Relocated {relocated} app-host dataDir record(s) into the active profile");
     }
+    let library_fixture = offline_library_fixture(app)
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned());
     let body = render(
         &profile,
         profile_name,
         node,
         &dsh_bridge,
         &settings,
+        library_fixture.as_deref(),
         user_config,
     )?;
     write_text_atomically(&path, &body, "HANAMESH_OVERLAY_WRITE_FAILED")?;
@@ -749,6 +785,7 @@ mod tests {
             Path::new("/tmp/node"),
             Path::new("/tmp/dsh"),
             &LibrarySettings::default(),
+            None,
             user_app_host_config(user_patch),
         )
         .expect("render overlay");
@@ -897,6 +934,7 @@ config: {x: 1}
             Path::new("/tmp/dsh"),
             &LibrarySettings::default(),
             None,
+            None,
         )
         .expect("render overlay");
         assert!(yaml.contains("id: hanamesh-app-host"));
@@ -911,6 +949,27 @@ config: {x: 1}
         assert!(yaml.contains("registry: https://registry.npmjs.org"));
         assert!(yaml.contains("allowPrerelease: false"));
         assert!(!yaml.contains("cordis.patch.yml"));
+    }
+
+    #[test]
+    fn renders_offline_market_catalog_fixture_when_provided() {
+        let yaml = render(
+            Path::new("/tmp/profile"),
+            "tauri",
+            Path::new("/tmp/node"),
+            Path::new("/tmp/dsh"),
+            &LibrarySettings::default(),
+            Some("/tmp/resources/hanamesh-library-offline-catalog.json"),
+            None,
+        )
+        .expect("render overlay");
+        let overlay: serde_yaml::Value = serde_yaml::from_str(&yaml).expect("overlay yaml");
+        let config = app_host_config(&overlay);
+        assert_eq!(
+            config["library"]["fixture"],
+            "/tmp/resources/hanamesh-library-offline-catalog.json"
+        );
+        assert_eq!(config["library"]["sources"].as_sequence().unwrap().len(), 1);
     }
 
     #[test]
@@ -932,6 +991,7 @@ hanamesh:
             Path::new("/tmp/node"),
             Path::new("/tmp/dsh"),
             &settings,
+            None,
             None,
         )
         .expect("render override");

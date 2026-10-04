@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedAt": "2026-10-04T02:24:26Z",
+  "revision": "p02-u02-01-offline-vibe-rc34",
+  "items": [
+    {
+      "id": "hanamesh-app-vibe-trading",
+      "name": "vibe-trading",
+      "displayName": "Vibe-Trading",
+      "summary": "Open the local Vibe-Trading app and preserved sessions.",
+      "description": "Offline HanaMesh market entry for the locally bundled Vibe-Trading app package.",
+      "homepage": "https://hanamesh.com/apps/vibe-trading",
+      "latestVersion": "0.1.0-rc.34",
+      "license": "UNLICENSED",
+      "categories": ["hanamesh-app"],
+      "keywords": ["vibe-trading", "local-app"],
+      "capabilities": ["gateway"],
+      "compatibility": {},
+      "package": {
+        "registry": "npm",
+        "name": "@hanamesh/app-vibe-trading"
+      },
+      "publisher": {
+        "name": "HanaMesh",
+        "url": "https://hanamesh.com"
+      }
+    }
+  ],
+  "page": {
+    "total": 1
+  }
+}
