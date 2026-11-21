@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import i18next, { t } from 'i18next'
 import { defineStore } from 'valtio-define'
 import { toast } from '@/utils/toast'
-import { harness } from '../harness'
+import { harness } from '../harness-lifecycle'
 
 /**
  * 版本更新模块：后台静默检查 + 手动更新安装。

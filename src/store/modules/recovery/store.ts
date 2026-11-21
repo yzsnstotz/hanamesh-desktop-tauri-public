@@ -2,7 +2,7 @@ import type { PluginRecoveryInfo } from './types'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { defineStore } from 'valtio-define'
-import { harness } from '../harness'
+import { harness } from '../harness-lifecycle'
 import { MAX_RECOVERY_ATTEMPTS } from './types'
 import { createRecovery } from './utils'
 

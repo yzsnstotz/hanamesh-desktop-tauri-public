@@ -17,6 +17,7 @@ import { defineStore } from 'valtio-define'
 import { queryClient } from '@/config/client'
 import { hooks } from '@/config/hooks'
 import { queryKeys } from '@/config/query-keys'
+import { bindHarness } from '../harness-lifecycle'
 import { harnessUpdater } from '../harness-updater'
 import { preinstall } from '../preinstall'
 import { recovery } from '../recovery'
@@ -771,6 +772,8 @@ export const harness = defineStore({
     },
   },
 })
+
+bindHarness(harness)
 
 // 进入 ready 后 iframe 长时间未加载（dsh 未就绪/挂起）→ 转为错误界面，
 // 避免一直停在黑色加载遮罩

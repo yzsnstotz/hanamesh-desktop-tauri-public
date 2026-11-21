@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { hooks } from '@/config/hooks'
-import { harness } from '../harness'
+import { harness } from '../harness-lifecycle'
 import { harnessUpdater } from '../harness-updater'
 
 /** 预装安装日志在界面上的保留行数 */
