@@ -77,14 +77,17 @@ function prepare() {
   writeFileSync(file, raw)
 }
 
-function assets() {
+function brand() {
   const index = path.join(desktop, 'dist/index.html')
   const html = readFileSync(index, 'utf8')
   const title = '<title>Deepseek Harness Desktop</title>'
   assert.equal(html.split(title).length - 1, 1, 'upstream built HTML title changed')
   writeFileSync(index, html.replace(title, '<title>HanaMesh</title>'))
   copyFileSync(path.join(root, 'packaging/favicon.svg'), path.join(desktop, 'dist/favicon.svg'))
+}
 
+function assets() {
+  brand()
   const modules = path.join(resources, 'node_modules')
   const suite = JSON.parse(readFileSync(path.join(modules, '@hanamesh/hanamesh/package.json'), 'utf8'))
   const core = JSON.parse(readFileSync(path.join(modules, '@hanamesh/core/package.json'), 'utf8'))
@@ -129,6 +132,9 @@ switch (command) {
   case 'verify':
     verify()
     break
+  case 'brand':
+    brand()
+    break
   case 'assets':
     assets()
     break
@@ -152,5 +158,5 @@ switch (command) {
     break
   }
   default:
-    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|assets|frontend|build [tauri build options]')
+    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|brand|assets|frontend|build [tauri build options]')
 }

@@ -17,3 +17,5 @@ The build sets upstream's existing `DSH_DISTRO_MANAGED=1` compiler variable. Thi
 For development or smoke runs use an explicit empty isolated HOME and DSH_HOME, and keep logs/screenshots outside the repository. No account credentials, signing certificates, publishing or remote deployment are part of this wrapper. The wrapper does not register the retired `hanamesh://bound` or `hanamesh://restart` handlers.
 
 Configuration references: [Tauri config](https://v2.tauri.app/reference/config/), [Tauri CLI](https://v2.tauri.app/reference/cli/). The distro switch is defined by this exact upstream revision in `apps/desktop/src-tauri/src/service/update/version.rs`.
+
+To check renderer branding independently of seed deployment, build the upstream renderer with `CI=true pnpm --filter dsh-desktop build`, then run `node packaging/hanamesh.mjs brand`. This checks the expected generated title and copies the approved favicon; it does not validate seed deployment or native installers.
