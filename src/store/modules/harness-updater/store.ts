@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import i18next, { t } from 'i18next'
 import { defineStore } from 'valtio-define'
 import { toast } from '@/utils/toast'
-import { harness } from '../harness-lifecycle'
+import { getHarness } from '../harness-lifecycle'
 
 /**
  * 版本更新模块：后台静默检查 + 手动更新安装。
@@ -33,6 +33,7 @@ export const harnessUpdater = defineStore({
 
     /** 手动更新：重新下载安装新版并重启服务 */
     async handleUpdate() {
+      const harness = getHarness()
       if (this.updating)
         return
       this.updating = true

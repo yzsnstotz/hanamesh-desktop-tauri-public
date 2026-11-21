@@ -6,7 +6,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => vi.fn()) }))
 vi.mock('@/config/client', () => ({ queryClient: { invalidateQueries: vi.fn() } }))
 
 const { harness } = await import('../src/store/modules/harness')
-const { harness: lifecycle } = await import('../src/store/modules/harness-lifecycle')
+const { getHarness } = await import('../src/store/modules/harness-lifecycle')
 const { preinstall } = await import('../src/store/modules/preinstall')
 const { harnessUpdater } = await import('../src/store/modules/harness-updater')
 const { recovery } = await import('../src/store/modules/recovery')
@@ -21,6 +21,7 @@ afterEach(() => {
 
 describe('harness lifecycle composition', () => {
   it('binds the original reactive singleton before consumers run', () => {
+    const lifecycle = getHarness()
     expect(lifecycle).toBe(harness)
     lifecycle.status = 'preinstall'
     expect(harness.status).toBe('preinstall')
@@ -30,15 +31,21 @@ describe('harness lifecycle composition', () => {
 
   it('launches before checking for updates after preinstall', async () => {
     const order: string[] = []
-    vi.spyOn(harness, 'launchAndWait').mockImplementation(async () => { order.push('launch') })
-    vi.spyOn(harnessUpdater, 'checkForUpdate').mockImplementation(async () => { order.push('check') })
+    vi.spyOn(harness, 'launchAndWait').mockImplementation(async () => {
+      order.push('launch')
+    })
+    vi.spyOn(harnessUpdater, 'checkForUpdate').mockImplementation(async () => {
+      order.push('check')
+    })
     await preinstall.continueStartup()
     expect(order).toEqual(['launch', 'check'])
   })
 
   it('keeps the ready state and avoids restarting when no update is installed', async () => {
     const launch = vi.spyOn(harness, 'launchAndWait').mockResolvedValue()
-    vi.spyOn(harness, 'prepareInstall').mockImplementation(() => { harness.status = 'installing' })
+    vi.spyOn(harness, 'prepareInstall').mockImplementation(() => {
+      harness.status = 'installing'
+    })
     vi.spyOn(harness, 'listenInstallProgress').mockResolvedValue(vi.fn())
     const check = vi.spyOn(harnessUpdater, 'checkForUpdate').mockResolvedValue()
     invoke.mockResolvedValue(false)

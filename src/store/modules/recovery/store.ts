@@ -2,7 +2,7 @@ import type { PluginRecoveryInfo } from './types'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { defineStore } from 'valtio-define'
-import { harness } from '../harness-lifecycle'
+import { getHarness } from '../harness-lifecycle'
 import { MAX_RECOVERY_ATTEMPTS } from './types'
 import { createRecovery } from './utils'
 
@@ -81,6 +81,7 @@ export const recovery = defineStore({
 
     /** 「卸除此插件并继续检测」：离线卸载定位到的插件 → 重启并重新检测；仍有问题会再次触发修复界面。 */
     async recoverAndRedetect(ids: readonly string[]) {
+      const harness = getHarness()
       if (this.recovery.busy || ids.length === 0)
         return
       this.recovery = { ...this.recovery, busy: true }
@@ -105,6 +106,7 @@ export const recovery = defineStore({
      * 仅对传入的（确有快照的）插件还原，单项失败不阻断其它项。还原成功后重启并重新检测。
      */
     async restoreAndRedetect(ids: readonly string[]) {
+      const harness = getHarness()
       if (this.recovery.busy || ids.length === 0)
         return
       this.recovery = { ...this.recovery, busy: true }

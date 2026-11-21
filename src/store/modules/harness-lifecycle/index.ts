@@ -10,8 +10,12 @@ export interface HarnessLifecycle {
   restart: () => Promise<void>
 }
 
-export let harness: HarnessLifecycle
+let harness: HarnessLifecycle
 
 export function bindHarness(value: HarnessLifecycle): void {
   harness = value
+}
+
+export function getHarness(): HarnessLifecycle {
+  return harness
 }

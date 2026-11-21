@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { hooks } from '@/config/hooks'
-import { harness } from '../harness-lifecycle'
+import { getHarness } from '../harness-lifecycle'
 import { harnessUpdater } from '../harness-updater'
 
 /** 预装安装日志在界面上的保留行数 */
@@ -146,6 +146,7 @@ export const preinstall = defineStore({
 
     /** 预装引导结束后的收尾：拉起服务等待就绪，并静默检查更新 */
     async continueStartup() {
+      const harness = getHarness()
       await harness.launchAndWait()
       void harnessUpdater.checkForUpdate()
     },
@@ -155,6 +156,7 @@ export const preinstall = defineStore({
      * 关闭引导（确定/跳过）后回到正常启动流程，服务若在运行则保持原状态。
      */
     async open() {
+      const harness = getHarness()
       if (this.installing)
         return
       void hooks['config.dialog.hidden'].trigger()
