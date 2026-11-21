@@ -15,7 +15,7 @@ class ForkContractTest(unittest.TestCase):
         # The invariant is that the three version sources agree, not a frozen literal
         # (this assertion sat at rc.1 while the product shipped rc.2–rc.11).
         cargo = (ROOT / "src-tauri/Cargo.toml").read_text()
-        self.assertRegex(package["version"], r"^0\.1\.0-rc\.\d+$")
+        self.assertRegex(package["version"], r"^0\.15\.\d+$")
         self.assertIn(f'version = "{package["version"]}"', cargo)
         self.assertEqual(tauri["productName"], "HanaMesh")
         self.assertEqual(tauri["identifier"], "com.hanamesh.desktop")

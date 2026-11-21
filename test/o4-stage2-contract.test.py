@@ -12,7 +12,7 @@ class O4Stage2Contract(unittest.TestCase):
     def test_rc3_identity_is_consistent(self):
         # The invariant is that the three version sources agree (the literal went stale every rc).
         version = json.loads((ROOT / "package.json").read_text())["version"]
-        self.assertRegex(version, r"^0\.1\.0-rc\.\d+$")
+        self.assertRegex(version, r"^0\.15\.\d+$")
         self.assertEqual(json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"], version)
         self.assertIn(f'version = "{version}"', (ROOT / "src-tauri/Cargo.toml").read_text())
 

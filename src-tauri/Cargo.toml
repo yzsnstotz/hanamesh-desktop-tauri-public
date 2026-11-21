@@ -1,6 +1,6 @@
 [package]
 name = "hanamesh-desktop"
-version = "0.1.0-rc.14"
+version = "0.15.6"
 description = "HanaMesh desktop shell for the pinned DeepSeek Harness runtime"
 authors = [ "deepseek-harness-desktop contributors" ]
 edition = "2021"
