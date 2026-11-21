@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -93,6 +94,9 @@ function assets() {
   const core = JSON.parse(readFileSync(path.join(modules, '@hanamesh/core/package.json'), 'utf8'))
   assert.equal(suite.version, '0.1.9')
   assert.equal(core.version, '0.3.40')
+  const suiteRequire = createRequire(path.join(modules, '@hanamesh/hanamesh/package.json'))
+  const suiteCore = JSON.parse(readFileSync(suiteRequire.resolve('@hanamesh/core/package.json'), 'utf8'))
+  assert.equal(suiteCore.version, '0.3.40', 'suite must resolve the approved Core seed')
   const suiteProfile = path.join(modules, '@hanamesh/hanamesh/cordis.patch.yml')
   assert(existsSync(suiteProfile))
   if (channel === 'staging') {

@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
+    "@hanamesh/core": "catalog:",
+    "@hanamesh/hanamesh": "catalog:",
     "dsh-taiwind": "catalog:",
     "dsh-tauri": "workspace:*",
     "dsh-tauri-archive": "workspace:*",
@@ -10,8 +12,6 @@
     "dsh-tauri-model": "workspace:*",
     "dsh-tauri-notification": "workspace:*",
     "dsh-tauri-remote": "workspace:*",
-    "dsh-tauri-ui": "workspace:*",
-    "@hanamesh/hanamesh": "0.1.9",
-    "@hanamesh/core": "0.3.40"
+    "dsh-tauri-ui": "workspace:*"
   }
 }
