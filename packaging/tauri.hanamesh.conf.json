@@ -15,10 +15,26 @@
       "../../../packaging/icon.ico",
       "../../../packaging/icon.png"
     ],
-    "copyright": "Copyright © 2026 HanaMesh contributors; based on DSH Tauri",
+    "copyright": "Copyright \u00a9 2026 HanaMesh contributors; based on DSH Tauri",
     "shortDescription": "HanaMesh desktop client",
     "macOS": {
       "infoPlist": "../../../packaging/Info.plist"
+    },
+    "resources": {
+      "../../../packaging/32x32.png": "icons/hanamesh.png"
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "../../../packaging/icon.ico",
+        "uninstallerIcon": "../../../packaging/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "notifications": {
+      "windows": {
+        "iconPath": "icons/hanamesh.png"
+      }
     }
   }
 }
