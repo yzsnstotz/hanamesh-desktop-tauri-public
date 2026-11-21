@@ -1,6 +1,0 @@
-export * from './icon'
-export type * from './icon'
-export * from './icons'
-export * from './menu-select'
-export * from './panel-page'
-export { circleTreeSvg, clockSvg, FishMark, IconPlaceholder, PanelLeftOutline } from './special-icons'

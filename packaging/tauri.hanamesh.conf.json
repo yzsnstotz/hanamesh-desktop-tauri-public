@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "HanaMesh",
+  "version": "0.33.0",
+  "identifier": "com.hanamesh.desktop",
+  "build": {
+    "beforeBuildCommand": ""
+  },
+  "bundle": {
+    "icon": [
+      "../../../packaging/32x32.png",
+      "../../../packaging/128x128.png",
+      "../../../packaging/128x128@2x.png",
+      "../../../packaging/icon.icns",
+      "../../../packaging/icon.ico",
+      "../../../packaging/icon.png"
+    ],
+    "copyright": "Copyright © 2026 HanaMesh contributors; based on DSH Tauri",
+    "shortDescription": "HanaMesh desktop client",
+    "macOS": {
+      "infoPlist": "../../../packaging/Info.plist"
+    }
+  }
+}

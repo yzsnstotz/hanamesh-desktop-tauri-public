@@ -2,18 +2,34 @@
   "compilerOptions": {
     "target": "ES2022",
     "jsx": "react-jsx",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "useDefineForClassFields": true,
     "baseUrl": ".",
     "module": "ESNext",
-
-    /* Bundler mode */
     "moduleResolution": "bundler",
-    "paths": { "@/*": ["src/*"] },
+    "paths": {
+      "@/*": [
+        "apps/desktop/src/*"
+      ],
+      "dsh-tauri": [
+        "packages/builtin-plugin-tauri/src/index.ts"
+      ],
+      "dsh-tauri/client": [
+        "packages/builtin-plugin-tauri/src/client/index.ts"
+      ],
+      "dsh-tauri-ui": [
+        "packages/builtin-plugin-ui/src/index.ts"
+      ],
+      "dsh-tauri-ui/client": [
+        "packages/builtin-plugin-ui/src/client/index.ts"
+      ]
+    },
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
-
-    /* Linting */
     "strict": true,
     "noFallthroughCasesInSwitch": true,
     "noUnusedLocals": true,
@@ -22,6 +38,20 @@
     "isolatedModules": true,
     "skipLibCheck": true
   },
-  "references": [{ "path": "./tsconfig.node.json" }],
-  "include": ["src", "packages/*/src", "types", "packages/.test/test-utils.ts"]
+  "include": [
+    "apps/desktop/src",
+    "apps/desktop/tests",
+    "packages/builtin-plugin-*/src",
+    "packages/builtin-plugin-*/scripts",
+    "tests",
+    "types",
+    "scripts",
+    "*.config.ts",
+    "genapi*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "target"
+  ]
 }

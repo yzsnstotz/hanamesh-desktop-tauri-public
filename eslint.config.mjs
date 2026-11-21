@@ -1,24 +1,9 @@
-// ESLint 扁平配置：基于 @antfu/eslint-config 预设
-// 项目为 React + TypeScript + Vite 应用，显式开启 React 支持
-// （React 插件依赖 @eslint-react/eslint-plugin 与 eslint-plugin-react-refresh）
 import antfu from '@antfu/eslint-config'
 
 export default antfu({
   react: true,
-  ignores: [
-    'AGENTS.*',
-    'docs',
-    'archive',
-    // genapi 产物：格式由生成器（prettier 默认）决定，不由项目 eslint 规约
-    'packages/*/src/client/apis/index.ts',
-    'packages/*/src/client/apis/index.type.ts',
-  ],
+  ignores: ['AGENTS.*', 'docs', 'skills', 'node_modules', 'dist', '**/dist.shell/**', 'target', 'apps/desktop/src-tauri', 'apps/native/android', 'apps/native/ios', 'apps/native/.expo', 'packages/*/skills', 'packages/builtin-plugin-ui/src/client/styles/index.ts', 'apps/native/src/uniwind-types.d.ts'],
 }, {
-  // 插件包是库包而非应用壳：client 侧文件按 host/client 双面设计，
-  // 同一文件常同时导出组件与工具函数，react-refresh 的“只导出组件”约束
-  // 不适用于库包，故仅在 packages 下关闭该规则。
   files: ['packages/**/*.{ts,tsx,jsx,mts,cts}'],
-  rules: {
-    'react-refresh/only-export-components': 'off',
-  },
+  rules: { 'react-refresh/only-export-components': 'off' },
 })

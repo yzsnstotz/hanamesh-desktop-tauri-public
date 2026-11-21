@@ -1,15 +1,6 @@
 node_modules
 dist
-.build-plugins-tmp
-src-tauri/target
-src-tauri/gen
-src-tauri/resources/node
-src-tauri/resources/bundled-runtime/
-src-tauri/resources/preset-plugins/
-src-tauri/resources/internal-plugins/
 *.log
-__pycache__/
-*.py[cod]
 .DS_Store
 .idea
 .vscode
@@ -17,7 +8,8 @@ __pycache__/
 .env
 .tmp
 .temp/
-release-msi-version.tmp.json
+__pycache__/
+*.pyc
 
 .agents/skills/
 .claude/skills/
@@ -25,6 +17,14 @@ release-msi-version.tmp.json
 
 .serena
 
-source/
-.gitmodules
-.tmp-alpha-inspect
+.worktrees/
+
+# expo / react-native（移动端）构建产物
+.expo/
+android/
+ios/
+expo-env.d.ts
+*.apk
+*.aab
+*.jks
+*.keystore

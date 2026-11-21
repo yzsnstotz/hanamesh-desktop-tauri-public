@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
+import { pathToFileURL } from 'node:url'
+import ts from 'typescript'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const PACKAGES_ROOT = join(REPO_ROOT, 'packages')
-const BUNDLE_PACKAGE = join(PACKAGES_ROOT, 'dsh-tauri-bundle', 'package.json')
-const RESOURCE_ROOT = join(REPO_ROOT, 'src-tauri', 'resources')
+const BUNDLE_PACKAGE = join(PACKAGES_ROOT, 'builtin-plugin-bundle', 'package.json')
+const RESOURCE_ROOT = join(REPO_ROOT, 'apps/desktop/src-tauri', 'resources')
 /** 运行期实际依赖的部署产物：`resources/node_modules/<name>`（Tauri 只捆绑 `resources/**`） */
 const DEPLOYED_NODE_MODULES = join(RESOURCE_ROOT, 'node_modules')
 
@@ -91,10 +93,10 @@ function verifyMaterialized(root: string): void {
 /**
  * DSH 运行时自行下发的包：`resources/node_modules` 之外还有一份由 src-tauri 服务层
  * 按 local/npm/global 布局单独准备，插件侧只需 `loader.import()` 动态取用
- * （见 docs/AGENTS.desktop.md「host 禁止静态引用 @deepseek-ai/*」）。整段排除即可，
+ * （见 docs/specs/desktop.baisc.md「host 禁止静态引用 @deepseek-ai/*」）。整段排除即可，
  * 不必逐个删——它们只被 @deepseek-ai 自身互相引用。
  */
-const RUNTIME_PROVIDED_SCOPES = ['@deepseek-ai'] as const
+const RUNTIME_PROVIDED_SCOPES = ['@deepseek-ai', '@earendil-works'] as const
 
 /** 确认为死枝的嵌套子树：插件只走 `unstorage` 主入口，`server` 子路径与它依赖的 h3 v1 无人引用。 */
 const DEAD_SUBTREES = [join('unstorage', 'node_modules', 'h3')] as const
@@ -112,6 +114,13 @@ const ATTRIBUTION_BASENAMES = /^(?:licen[cs]e|notice|copying)/i
 const DOCUMENTATION_BASENAMES = /^(?:readme|changelog|changes|history|authors|contributors)/i
 const DOCUMENTATION_EXTENSIONS = /\.md$/i
 
+/**
+ * 技能目录段：插件随包分发的 `skills/<name>/SKILL.md` 是运行期资源，技能提供者
+ * （`@deepseek-ai/dsh-skill-filesystem` 的 customSkillDirs）在装载时扫描该子树，
+ * 因此整棵保留，不按文档扩展名裁剪。
+ */
+const SKILL_DIRECTORY_NAME = 'skills'
+
 /** 仅服务开发/测试/浏览器条件的目录段，需配合守护集判断。 */
 const PRUNE_SEGMENTS = new Set(['src', 'test', 'tests', '__tests__', 'browser'])
 
@@ -123,24 +132,114 @@ const RUNTIME_CONDITIONS = ['node', 'import', 'require'] as const
 const FALLBACK_CONDITION = 'default'
 
 const RUNTIME_FILE_PATTERN = /\.(?:js|cjs|mjs)$/
+const BUILD_TOOL_PEERS = ['typescript', '@genapi/shared'] as const
 
-/** 逐条取出相对 import/require 的说明符；保持 exec 循环以免依赖迭代协议。 */
-function relativeSpecifiers(source: string): string[] {
-  const pattern = /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"](\.[^'"]*)['"]/g
-  const specifiers: string[] = []
-  for (let match = pattern.exec(source); match !== null; match = pattern.exec(source)) {
-    specifiers.push(match[1])
+/**
+ * 部署树的原生可选依赖必须一次带全宿主与远端平台。这棵树既是本机插件的解析根，
+ * 也会被 SSH 插件原样打包同步到远端（`dsh-tauri-remote` 的 plugins-sync），而
+ * `pnpm deploy` 默认只落构建机平台的绑定：Windows 上打出的包装到 Linux 远端即
+ * `Cannot find module '@tailwindcss/oxide-linux-x64-gnu'`（issue #1389）。
+ *
+ * 只取 glibc：musl 绑定不在远端矩阵内（远端只有 glibc 主机），却会拖垮 Linux
+ * AppImage 打包——linuxdeploy 会对 AppDir 里每个 ELF 跑 `ldd`，在 glibc 主机上
+ * 解析 musl 的 `.node` 报 `libc.so: invalid ELF header` 直接失败
+ * （`failed to run linuxdeploy`，v0.30.4 两架构同挂）。
+ */
+const DEPLOY_PLATFORM_ARGS = [
+  '--os',
+  'current',
+  '--os',
+  'linux',
+  '--os',
+  'darwin',
+  '--cpu',
+  'x64',
+  '--cpu',
+  'arm64',
+  '--libc',
+  'glibc',
+] as const
+
+/**
+ * 远端安装矩阵（`builtin-plugin-remote` 的 assets 表：linux x64、linux arm64、
+ * macOS x64；远端 Windows 与 macOS arm64 明确不支持）必需的原生绑定。
+ * 均为 glibc/原生绑定，不含 musl（见上方 linuxdeploy 说明）。
+ */
+const REMOTE_NATIVE_BINDINGS = [
+  '@tailwindcss/oxide-linux-x64-gnu',
+  '@tailwindcss/oxide-linux-arm64-gnu',
+  '@tailwindcss/oxide-darwin-x64',
+] as const
+
+/**
+ * musl 绑定不属于远端矩阵（远端只有 glibc 主机），却会让 linuxdeploy 在 glibc 主机上
+ * `ldd` musl 共享对象时因 `libc.so: invalid ELF header` 直接失败，拖垮 AppImage 打包。
+ * `pnpm deploy` 的 `--libc` 并不能可靠排除它们（会把可选平台包都落盘），这里显式剔除，
+ * 与 `verifyRemoteNativeBindings` 一删一验，保证进入 AppDir 的绑定只有 glibc 三种。
+ */
+const FOREIGN_LIBC_BINDINGS = [
+  '@tailwindcss/oxide-linux-x64-musl',
+  '@tailwindcss/oxide-linux-arm64-musl',
+] as const
+
+export function pruneForeignLibcBindings(root: string): void {
+  for (const name of FOREIGN_LIBC_BINDINGS) {
+    rmSync(join(root, name), { recursive: true, force: true })
   }
+}
+
+/** 每个绑定包都带一个 `.node` 原生模块；缺了它远端 require 会退回 WASI 并最终抛错。 */
+export function verifyRemoteNativeBindings(root: string): void {
+  const missing = REMOTE_NATIVE_BINDINGS.filter((name) => {
+    const dir = join(root, name)
+    return !existsSync(dir) || !collectFiles(dir).some(file => file.endsWith('.node'))
+  })
+  if (missing.length > 0) {
+    throw new Error(`PLUGIN_DEPLOY_NATIVE_MISSING:\n  ${missing.join('\n  ')}`)
+  }
+}
+
+export function relativeSpecifiers(source: string): string[] {
+  return moduleSpecifiers(source).filter(specifier => specifier.startsWith('.'))
+}
+
+function moduleSpecifiers(source: string, optionalRequire?: string): string[] {
+  const specifiers: string[] = []
+  const file = ts.createSourceFile('runtime.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  ts.forEachChild(file, visit)
   return specifiers
+
+  function visit(node: ts.Node): void {
+    let target: ts.Node | undefined
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      target = node.moduleSpecifier
+    }
+    else if (ts.isCallExpression(node) && (
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
+      || (ts.isIdentifier(node.expression) && node.expression.text === 'require')
+    )) {
+      target = node.arguments[0]
+    }
+    if (target && ts.isStringLiteralLike(target)) {
+      if (target.text === optionalRequire && ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        return
+      }
+      specifiers.push(target.text)
+    }
+    ts.forEachChild(node, visit)
+  }
 }
 
 interface PackageManifest {
+  name?: string
   dependencies?: Record<string, string>
+  optionalDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
   peerDependenciesMeta?: Record<string, { optional?: boolean }>
   exports?: unknown
   main?: string
   module?: string
+  dsh?: { taiwind?: string }
 }
 
 interface DeploymentIndex {
@@ -209,7 +308,7 @@ function deploymentIndex(root: string): DeploymentIndex {
 
 /** 可达性用宽松口径：可选 peer 也可能被动态 import，一律计入，只裁真正无人声明的包。 */
 function reachabilityDependencies(manifest: PackageManifest): string[] {
-  return [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})]
+  return [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.optionalDependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})]
 }
 
 /** 校验用严格口径：显式依赖与必需 peer 必须可解析；可选 peer 允许缺席。 */
@@ -254,6 +353,9 @@ function entryTargets(manifest: PackageManifest): string[] {
     }
   }
   walk(manifest.exports)
+  if (manifest.dsh?.taiwind) {
+    targets.push(manifest.dsh.taiwind)
+  }
   return targets
 }
 
@@ -275,16 +377,24 @@ function collectFiles(dir: string, out: string[] = []): string[] {
   return out
 }
 
-/** 版权与许可声明必须随包分发，其余说明性文档与 sourcemap、类型声明一律可裁。 */
-function isNonRuntimeFile(rel: string): boolean {
+/** 版权与许可声明必须随包分发，技能子树同样整棵保留，其余说明性文档与 sourcemap、类型声明一律可裁。 */
+export function isNonRuntimeFile(rel: string): boolean {
   const name = basename(rel)
   if (ATTRIBUTION_BASENAMES.test(name)) {
+    return false
+  }
+  if (inSkillDirectory(rel)) {
     return false
   }
   if (DOCUMENTATION_BASENAMES.test(name) || DOCUMENTATION_EXTENSIONS.test(name)) {
     return true
   }
   return NON_RUNTIME_EXTENSIONS.some(pattern => pattern.test(rel))
+}
+
+/** 路径中任意一段为技能目录即属技能子树（`<pkg>/skills/<name>/SKILL.md`）。 */
+function inSkillDirectory(rel: string): boolean {
+  return rel.split(sep).includes(SKILL_DIRECTORY_NAME)
 }
 
 function removeEmptyDirectories(root: string): void {
@@ -388,6 +498,11 @@ function pruneNonRuntimeFiles(root: string): number {
   for (const dir of index.dirs) {
     for (const file of collectFiles(dir)) {
       const rel = relative(root, file)
+      // 技能子树是运行期资源（技能提供者在装载时扫描）：整棵保留，既不看扩展名，
+      // 也不按 src/test/browser 目录段裁剪。
+      if (inSkillDirectory(rel)) {
+        continue
+      }
       // 非运行期文件无条件裁剪：即便紧邻被守护的代码（如 require('.') 命中的包根），
       // Node 也不会去加载它们。
       if (isNonRuntimeFile(rel)) {
@@ -446,9 +561,10 @@ function pruneOrphanPackages(root: string, pluginNames: readonly string[]): stri
 
 /** 裁剪可能删掉入口之外的内部模块（如 `require('./common')`），逐条验证相对说明符仍可解析。 */
 function verifyRelativeSpecifiers(root: string): number {
+  const index = deploymentIndex(root)
   const missing: string[] = []
   let checked = 0
-  for (const dir of packageDirs(root)) {
+  for (const dir of index.dirs) {
     const rel = relative(root, dir)
     if (RUNTIME_PROVIDED_SCOPES.some(scope => rel === scope || rel.startsWith(`${scope}${sep}`))) {
       continue
@@ -457,8 +573,25 @@ function verifyRelativeSpecifiers(root: string): number {
       if (!RUNTIME_FILE_PATTERN.test(file)) {
         continue
       }
-      for (const specifier of relativeSpecifiers(readFileSync(file, 'utf8'))) {
+      const optionalRequire = index.manifests.get(dir)?.name === '@tailwindcss/oxide' && file === join(dir, 'index.js')
+        ? './tailwindcss-oxide.wasi.cjs'
+        : undefined
+      for (const specifier of moduleSpecifiers(readFileSync(file, 'utf8'), optionalRequire)) {
+        if (specifier === 'dsh-h3/genapi' || specifier.startsWith('dsh-h3/genapi/')) {
+          throw new Error(`PLUGIN_DEPLOY_BUILD_TOOL_REQUIRED: ${relative(root, file)} -> ${specifier}`)
+        }
+        const peer = BUILD_TOOL_PEERS.find(name => specifier === name || specifier.startsWith(`${name}/`))
+        if (peer && index.resolveFrom(dir, peer) === null) {
+          throw new Error(`PLUGIN_DEPLOY_DEPENDENCY_MISSING: ${relative(root, file)} -> ${specifier}`)
+        }
+        if (!specifier.startsWith('.')) {
+          continue
+        }
         checked++
+        // `.node` 原生绑定是可选加载（ssh2 缺绑定时回退纯 JS，S1 决策显式
+        // 阻断其原生构建），文件缺失不代表部署树不完整，跳过存在性校验。
+        if (specifier.endsWith('.node'))
+          continue
         if (relativeTarget(dirname(file), specifier) === null) {
           missing.push(`${relative(root, file)} -> ${specifier}`)
         }
@@ -491,18 +624,52 @@ function verifyDeployedClosure(root: string): void {
   }
 }
 
-/**
- * `pnpm deploy` 产出的是「npm 包原样」，含 sourcemap、类型声明、源码、测试与浏览器分支等
- * 运行期从不加载的内容（实测占产物近七成），而 Tauri 会把整棵树打进安装包。裁剪在
- * verifyMaterialized 之前完成，任一校验失败即中止，绝不留下半成品资源。
- */
-function pruneDeployment(root: string, pluginNames: readonly string[]): void {
+function pruneBuildTools(root: string): void {
+  const index = deploymentIndex(root)
+  const peers = BUILD_TOOL_PEERS
+  const matches = (specifier: string, name: string): boolean => specifier === name || specifier.startsWith(`${name}/`)
+  for (const dir of index.dirs) {
+    const manifest = index.manifests.get(dir) as PackageManifest
+    if (manifest.name !== 'dsh-h3') {
+      continue
+    }
+    const exports = manifest.exports as Record<string, unknown> | undefined
+    const tool = join(dir, 'dist', 'genapi.mjs')
+    if (exports?.['./genapi'] !== './dist/genapi.mjs' || !existsSync(tool)
+      || peers.some(name => !manifest.peerDependencies?.[name]
+        || manifest.peerDependenciesMeta?.[name]?.optional !== true
+        || manifest.dependencies?.[name] || manifest.optionalDependencies?.[name])) {
+      throw new Error(`PLUGIN_DEPLOY_BUILD_TOOL_CONTRACT: ${relative(root, dir)}`)
+    }
+    for (const file of collectFiles(dir)) {
+      if (file === tool || !RUNTIME_FILE_PATTERN.test(file)) {
+        continue
+      }
+      for (const specifier of moduleSpecifiers(readFileSync(file, 'utf8'))) {
+        if (peers.some(name => matches(specifier, name))) {
+          throw new Error(`PLUGIN_DEPLOY_BUILD_TOOL_REQUIRED: ${relative(root, file)} -> ${specifier}`)
+        }
+      }
+    }
+    delete exports['./genapi']
+    for (const name of peers) {
+      delete manifest.peerDependencies?.[name]
+      delete manifest.peerDependenciesMeta?.[name]
+    }
+    writeFileSync(join(dir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+    rmSync(tool)
+  }
+}
+
+export function pruneDeployment(root: string, pluginNames: readonly string[]): void {
   for (const scope of RUNTIME_PROVIDED_SCOPES) {
     rmSync(join(root, scope), { recursive: true, force: true })
   }
   for (const subtree of DEAD_SUBTREES) {
     rmSync(join(root, subtree), { recursive: true, force: true })
   }
+  pruneForeignLibcBindings(root)
+  pruneBuildTools(root)
   const orphans = pruneOrphanPackages(root, pluginNames)
   const files = pruneNonRuntimeFiles(root)
   for (const name of DEPLOY_METADATA) {
@@ -554,6 +721,7 @@ function main(): void {
       '--prod',
       '--config.inject-workspace-packages=true',
       '--config.node-linker=hoisted',
+      ...DEPLOY_PLATFORM_ARGS,
       deployTarget,
     ])
     const deployed = join(temp, 'node_modules')
@@ -562,6 +730,7 @@ function main(): void {
     }
     materializeTree(deployed, DEPLOYED_NODE_MODULES)
     pruneDeployment(DEPLOYED_NODE_MODULES, names)
+    verifyRemoteNativeBindings(DEPLOYED_NODE_MODULES)
     verifyMaterialized(DEPLOYED_NODE_MODULES)
     console.log(`[build:plugins] deployed ${names.length} plugins to ${RESOURCE_ROOT}`)
   }
@@ -575,10 +744,13 @@ function main(): void {
   }
 }
 
-try {
-  main()
-}
-catch (error) {
-  console.error(`[build:plugins] ${error instanceof Error ? error.message : error}`)
-  process.exitCode = 1
+const entryPoint = process.argv[1]
+if (entryPoint && import.meta.url === pathToFileURL(resolve(entryPoint)).href) {
+  try {
+    main()
+  }
+  catch (error) {
+    console.error(`[build:plugins] ${error instanceof Error ? error.message : error}`)
+    process.exitCode = 1
+  }
 }
