@@ -59,6 +59,9 @@ catalogs:
     '@hanamesh/core':
       specifier: 0.3.40
       version: 0.3.40
+    '@hanamesh/dsh-app-host':
+      specifier: 0.6.30
+      version: 0.6.30
     '@hanamesh/hanamesh':
       specifier: 0.1.9
       version: 0.1.9
@@ -494,6 +497,7 @@ overrides:
   '@expo/config': 57.0.9
   '@expo/config-plugins': 57.0.9
   '@expo/fingerprint': 0.20.13
+  '@hanamesh/hanamesh@0.1.9>@hanamesh/dsh-app-host': 0.6.30
   expo-asset: 57.0.18
   expo-constants: 57.0.20
   expo-linking: 57.0.11
@@ -1041,6 +1045,9 @@ importers:
       '@hanamesh/core':
         specifier: 'catalog:'
         version: 0.3.40(6d56978a7aa05137b94391248072a4f0)
+      '@hanamesh/dsh-app-host':
+        specifier: 'catalog:'
+        version: 0.6.30(f39a6b65ed5b634c8ab8855964558d5a)
       '@hanamesh/hanamesh':
         specifier: 'catalog:'
         version: 0.1.9(d70767273ba94db0b87f08376e47e6df)
@@ -3286,8 +3293,8 @@ packages:
       react: ^18.3.1
       zod: ^4.4.3
 
-  '@hanamesh/dsh-app-host@0.6.29':
-    resolution: {integrity: sha512-M2Uo5OqztroE0WXkmJ6CjODVJJfM0B5f2t75wULKNuGRa8igwoE3Y6YL6MEbAQlkSBy0Tq4EDL38/bRrTCTQ0g==}
+  '@hanamesh/dsh-app-host@0.6.30':
+    resolution: {integrity: sha512-y6D2viL0fiJSelHKjeAfIN63l85C85vedq35H7FpQIWdm5boO9gG9EZ7QsbQ5zmR4d4fvPMtR8LXQGOQQZuNgQ==}
     engines: {node: '>=24.13.1 <25'}
     peerDependencies:
       '@deepseek-ai/cordis': '>=4.0.4 <4.2.0-0 || >=4.0.5-alpha.1 <4.2.0-0'
@@ -11755,7 +11762,7 @@ snapshots:
       tar: 7.5.22
       zod: 4.6.7
 
-  '@hanamesh/dsh-app-host@0.6.29(f39a6b65ed5b634c8ab8855964558d5a)':
+  '@hanamesh/dsh-app-host@0.6.30(f39a6b65ed5b634c8ab8855964558d5a)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-app-boot': 0.2.2-rc.2(@deepseek-ai/cordis-plugin-group@1.1.0(@deepseek-ai/cordis-plugin-loader@1.1.0)(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-home-paths@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-launch-environment@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
@@ -11792,7 +11799,7 @@ snapshots:
       '@deepseek-ai/dsh-typert-protocol': 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)
       '@deepseek-ai/schemastery': 3.19.0
       '@hanamesh/core': 0.3.40(6d56978a7aa05137b94391248072a4f0)
-      '@hanamesh/dsh-app-host': 0.6.29(f39a6b65ed5b634c8ab8855964558d5a)
+      '@hanamesh/dsh-app-host': 0.6.30(f39a6b65ed5b634c8ab8855964558d5a)
       '@hanamesh/theme': 0.1.0(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-client-ui-theme@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
       '@hanamesh/usage': 0.3.0-rc.19(0a5ac028df302128b9a21e29ed9247d3)
     transitivePeerDependencies:

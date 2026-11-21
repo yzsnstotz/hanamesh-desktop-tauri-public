@@ -1,6 +1,6 @@
 # HanaMesh packaging
 
-Desktop source is upstream DSH Tauri v0.33.0 (`0e94af32828ace6f7c0403b41986b91eb141229d`). Rust, renderer and built-in plugin implementations stay unchanged. DSH core selection and updates follow upstream; there is no HanaMesh core pin or runtime policy patch.
+Desktop source is upstream DSH Tauri v0.33.0 (`0e94af32828ace6f7c0403b41986b91eb141229d`). Rust, renderer and built-in plugin implementations stay unchanged. DSH core selection and updates follow upstream; there is no added DSH version pin or runtime policy patch.
 
 Use Node 24.13.1 and the repository pnpm 11.7.0. Prepare the standard built-in seed and then install the checked-in lock:
 
@@ -20,4 +20,6 @@ Configuration references: [Tauri config](https://v2.tauri.app/reference/config/)
 
 To check renderer branding independently of seed deployment, build the upstream renderer with `CI=true pnpm --filter dsh-desktop build`, then run `node packaging/hanamesh.mjs brand`. This checks the expected generated title and copies the approved favicon; it does not validate seed deployment or native installers.
 
-Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. The deployed suite must resolve HanaMesh Core 0.3.40 as well as the root seed.
+Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. The deployed suite and root seeds must resolve HanaMesh Core 0.3.40 and AppHost 0.6.30.
+
+The suite 0.1.9 to AppHost dependency edge uses a scoped [pnpm override](https://pnpm.io/settings/dependency-resolution#overrides) referencing the same exact catalog entry, so a frozen transitive 0.6.29 cannot remain alongside 0.6.30.

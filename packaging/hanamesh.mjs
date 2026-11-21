@@ -97,6 +97,10 @@ function assets() {
   const suiteRequire = createRequire(path.join(modules, '@hanamesh/hanamesh/package.json'))
   const suiteCore = JSON.parse(readFileSync(suiteRequire.resolve('@hanamesh/core/package.json'), 'utf8'))
   assert.equal(suiteCore.version, '0.3.40', 'suite must resolve the approved Core seed')
+  const appHost = JSON.parse(readFileSync(path.join(modules, '@hanamesh/dsh-app-host/package.json'), 'utf8'))
+  const suiteAppHost = JSON.parse(readFileSync(suiteRequire.resolve('@hanamesh/dsh-app-host/package.json'), 'utf8'))
+  assert.equal(appHost.version, '0.6.30')
+  assert.equal(suiteAppHost.version, '0.6.30', 'suite must resolve the repaired AppHost seed')
   const suiteProfile = path.join(modules, '@hanamesh/hanamesh/cordis.patch.yml')
   assert(existsSync(suiteProfile))
   if (channel === 'staging') {
