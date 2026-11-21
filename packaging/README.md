@@ -20,6 +20,6 @@ Configuration references: [Tauri config](https://v2.tauri.app/reference/config/)
 
 To check renderer branding independently of seed deployment, build the upstream renderer with `CI=true pnpm --filter dsh-desktop build`, then run `node packaging/hanamesh.mjs brand`. This checks the expected generated title and copies the approved favicon; it does not validate seed deployment or native installers.
 
-Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. The deployed suite and root seeds must resolve HanaMesh Core 0.3.40 and AppHost 0.6.30.
+Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. The deployed suite and root seeds must resolve HanaMesh Core 0.3.40, AppHost 0.6.30 and Usage 0.3.0-rc.20.
 
-The suite 0.1.9 to AppHost dependency edge uses a scoped [pnpm override](https://pnpm.io/settings/dependency-resolution#overrides) referencing the same exact catalog entry, so a frozen transitive 0.6.29 cannot remain alongside 0.6.30.
+The suite 0.1.9 to AppHost/Usage dependency edges use scoped [pnpm override](https://pnpm.io/settings/dependency-resolution#overrides) referencing the same exact catalog entry, so frozen transitive versions cannot retain the repaired releases' predecessors.

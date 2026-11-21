@@ -97,6 +97,7 @@ minimumReleaseAgeExclude:
   - '@overlastic/react@0.9.1'
   - '@hanamesh/core@0.3.40'
   - '@hanamesh/dsh-app-host@0.6.30'
+  - '@hanamesh/usage@0.3.0-rc.20'
 
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
@@ -132,6 +133,7 @@ overrides:
   '@expo/config-plugins': 57.0.9
   '@expo/fingerprint': 0.20.13
   '@hanamesh/hanamesh@0.1.9>@hanamesh/dsh-app-host': 'catalog:'
+  '@hanamesh/hanamesh@0.1.9>@hanamesh/usage': 'catalog:'
   expo-asset: 57.0.18
   expo-constants: 57.0.20
   expo-linking: 57.0.11
@@ -159,6 +161,7 @@ catalog:
   '@hanamesh/core': 0.3.40
   '@hanamesh/dsh-app-host': 0.6.30
   '@hanamesh/hanamesh': 0.1.9
+  '@hanamesh/usage': 0.3.0-rc.20
   '@modelcontextprotocol/client': 2.2.0
   '@tauri-apps/plugin-os': ^2.3.2
   '@tauri-apps/plugin-store': ^2.4.4

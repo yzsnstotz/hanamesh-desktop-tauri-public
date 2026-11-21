@@ -65,6 +65,9 @@ catalogs:
     '@hanamesh/hanamesh':
       specifier: 0.1.9
       version: 0.1.9
+    '@hanamesh/usage':
+      specifier: 0.3.0-rc.20
+      version: 0.3.0-rc.20
     '@modelcontextprotocol/client':
       specifier: 2.2.0
       version: 2.2.0
@@ -498,6 +501,7 @@ overrides:
   '@expo/config-plugins': 57.0.9
   '@expo/fingerprint': 0.20.13
   '@hanamesh/hanamesh@0.1.9>@hanamesh/dsh-app-host': 0.6.30
+  '@hanamesh/hanamesh@0.1.9>@hanamesh/usage': 0.3.0-rc.20
   expo-asset: 57.0.18
   expo-constants: 57.0.20
   expo-linking: 57.0.11
@@ -1051,6 +1055,9 @@ importers:
       '@hanamesh/hanamesh':
         specifier: 'catalog:'
         version: 0.1.9(d70767273ba94db0b87f08376e47e6df)
+      '@hanamesh/usage':
+        specifier: 'catalog:'
+        version: 0.3.0-rc.20(0a5ac028df302128b9a21e29ed9247d3)
       dsh-taiwind:
         specifier: 'catalog:'
         version: 0.3.6
@@ -3340,8 +3347,8 @@ packages:
       '@deepseek-ai/cordis': '>=4.1.0 <4.2.0-0'
       '@deepseek-ai/dsh-client-ui-theme': '>=0.2.2-rc.1 <0.3.0-0'
 
-  '@hanamesh/usage@0.3.0-rc.19':
-    resolution: {integrity: sha512-/ghmCYHigfaILtUA+ha3knkVPw0Z7nKmYVYZlpzysFLC1g6pUnIUTN2mWpj7Af8K5eyE0DXnFiTRA9XKDIT3kA==}
+  '@hanamesh/usage@0.3.0-rc.20':
+    resolution: {integrity: sha512-YakM2V56MDr4FwnXtgo48lVGtZM88hc43fUyv2jdsG+T7I0eAX0p0iKxAJNyBN1VJ3LOF6JC+lkKJveUnrfYXw==}
     engines: {node: '>=24.13.1 <25'}
     peerDependencies:
       '@deepseek-ai/cordis': '>=4.0.4 <4.2.0-0 || >=4.0.5-alpha.1 <4.2.0-0'
@@ -11801,7 +11808,7 @@ snapshots:
       '@hanamesh/core': 0.3.40(6d56978a7aa05137b94391248072a4f0)
       '@hanamesh/dsh-app-host': 0.6.30(f39a6b65ed5b634c8ab8855964558d5a)
       '@hanamesh/theme': 0.1.0(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-client-ui-theme@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
-      '@hanamesh/usage': 0.3.0-rc.19(0a5ac028df302128b9a21e29ed9247d3)
+      '@hanamesh/usage': 0.3.0-rc.20(0a5ac028df302128b9a21e29ed9247d3)
     transitivePeerDependencies:
       - react
       - zod
@@ -11811,7 +11818,7 @@ snapshots:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-client-ui-theme': 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)
 
-  '@hanamesh/usage@0.3.0-rc.19(0a5ac028df302128b9a21e29ed9247d3)':
+  '@hanamesh/usage@0.3.0-rc.20(0a5ac028df302128b9a21e29ed9247d3)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-agent': 0.2.2-rc.2(f47dad52125409688a1be5d1e9f1f24a)

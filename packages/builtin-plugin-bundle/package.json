@@ -6,6 +6,7 @@
     "@hanamesh/core": "catalog:",
     "@hanamesh/dsh-app-host": "catalog:",
     "@hanamesh/hanamesh": "catalog:",
+    "@hanamesh/usage": "catalog:",
     "dsh-taiwind": "catalog:",
     "dsh-tauri": "workspace:*",
     "dsh-tauri-archive": "workspace:*",
