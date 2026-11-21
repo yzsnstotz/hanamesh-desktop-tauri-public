@@ -11,8 +11,8 @@
  * 收敛到插件客户端；插件缺席时宿主控件只会空转，没有任何降级路径。
  */
 import type { ClientContext } from './types'
-import { navigationFeature } from './register/navigation'
 import { hanameshBoundFeature } from './register/hanamesh-bound'
+import { navigationFeature } from './register/navigation'
 import { sidebarFeature } from './register/sidebar'
 import { sidebarTweaksFeature } from './register/sidebar-tweaks'
 import { registerStyle } from './register/style'

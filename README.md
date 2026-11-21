@@ -8,7 +8,7 @@
   </a>
 </p>
 
-<h1 align="center">DeepSeek Harness 桌面版</h1>
+<h2 align="center">DeepSeek Harness 桌面版</h2>
 
 <p align="center">
   在桌面上一键运行 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> ——<br />

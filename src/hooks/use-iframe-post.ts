@@ -27,7 +27,7 @@ export interface IframeOutboundMessage {
 export function useIframePost(
   iframeRef: RefObject<HTMLIFrameElement | null>,
 ): (message: IframeOutboundMessage) => void {
-  return useCallback(function post(message: IframeOutboundMessage) {
+  return useCallback((message: IframeOutboundMessage) => {
     const origin = getIframeOrigin(iframeRef)
     if (!origin)
       return

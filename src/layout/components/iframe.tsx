@@ -1,9 +1,9 @@
 /* eslint-disable react/dom-no-unsafe-iframe-sandbox */
 import type { CSSProperties, RefObject } from 'react'
-import { useEffect } from 'react'
 import { CircleExclamation } from '@gravity-ui/icons'
 import { useEventListener } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
