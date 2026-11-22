@@ -4,8 +4,8 @@
   "private": true,
   "dependencies": {
     "@hanamesh/core": "catalog:",
-    "@hanamesh/dsh-app-host": "catalog:",
-    "@hanamesh/hanamesh": "catalog:",
+    "@hanamesh/market": "catalog:",
+    "@hanamesh/theme": "catalog:",
     "@hanamesh/usage": "catalog:",
     "dsh-taiwind": "catalog:",
     "dsh-tauri": "workspace:*",

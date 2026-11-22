@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +10,12 @@ import { stripJsonc } from '../scripts/bundle-metadata.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const desktop = path.join(root, 'apps/desktop')
 const resources = path.join(desktop, 'src-tauri/resources')
+const seeds = [
+  ['@hanamesh/core', '0.3.41', 'HanaMesh Core', 'hanamesh-core'],
+  ['@hanamesh/market', '0.1.3', 'HanaMesh Market', 'hanamesh-core'],
+  ['@hanamesh/usage', '0.3.0-rc.20', 'HanaMesh Usage', 'hanamesh-usage'],
+  ['@hanamesh/theme', '0.1.0', 'HanaMesh Theme', 'hanamesh-core'],
+]
 const channel = process.env.HANAMESH_CHANNEL ?? 'staging'
 assert(['staging', 'production'].includes(channel), 'HANAMESH_CHANNEL must be staging or production')
 
@@ -30,6 +36,11 @@ function verify() {
   const current = JSON.parse(stripJsonc(readFileSync(path.join(resources, 'manifest.jsonc'), 'utf8')))
   assert.deepEqual(current.engines, original.engines)
   assert.deepEqual(current.dependencies, original.dependencies)
+  const forbidden = ['@hanamesh/dsh-app-host', '@hanamesh/hanamesh']
+  for (const name of forbidden) {
+    assert(!readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8').includes(name), `${name} remains in the lockfile`)
+    assert(!current.plugins['built-in'].some(entry => entry.package === name || entry.id === name), `${name} remains in the seed manifest`)
+  }
   process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 0, corePolicy: 'upstream' })}\n`)
 }
 
@@ -49,23 +60,18 @@ function prepare() {
   const file = path.join(resources, 'manifest.jsonc')
   let raw = readFileSync(file, 'utf8')
   const manifest = JSON.parse(stripJsonc(raw))
-  const seed = {
-    id: '@hanamesh/hanamesh',
-    package: '@hanamesh/hanamesh',
-    spec: '@hanamesh/hanamesh@0.1.9',
-    name: 'HanaMesh',
-    description: 'HanaMesh Core, Usage, AppHost and theme',
-    repo: 'https://github.com/yzsnstotz/hanamesh-core',
-  }
-  const installed = manifest.plugins['built-in'].find(entry => entry.id === seed.id)
-  if (installed) {
-    assert.deepEqual(installed, seed, 'HanaMesh seed configuration changed')
-  }
-  else {
-    const boundary = '\n    ],\n    "preset": ['
-    assert.equal(raw.split(boundary).length - 1, 1, 'upstream built-in manifest boundary changed')
-    const entry = JSON.stringify(seed, null, 2).split('\n').map(line => `      ${line}`).join('\n')
-    raw = raw.replace(boundary, `,\n${entry}${boundary}`)
+  for (const [name, version, label, repo] of seeds) {
+    const seed = { id: name, package: name, spec: `${name}@${version}`, name: label, repo: `https://github.com/yzsnstotz/${repo}` }
+    const installed = manifest.plugins['built-in'].find(entry => entry.id === seed.id)
+    if (installed) {
+      assert.deepEqual(installed, seed, 'HanaMesh seed configuration changed')
+    }
+    else {
+      const boundary = '\n    ],\n    "preset": ['
+      assert.equal(raw.split(boundary).length - 1, 1, 'upstream built-in manifest boundary changed')
+      const entry = JSON.stringify(seed, null, 2).split('\n').map(line => `      ${line}`).join('\n')
+      raw = raw.replace(boundary, `,\n${entry}${boundary}`)
+    }
   }
   const market = manifest.plugins.preset.find(entry => entry.id === 'dshmarket')
   assert(market, 'upstream dshmarket preset is missing')
@@ -87,52 +93,75 @@ function brand() {
   copyFileSync(path.join(root, 'packaging/favicon.svg'), path.join(desktop, 'dist/favicon.svg'))
 }
 
+function verifySeeds(resourceRoot = resources) {
+  const modules = path.join(resourceRoot, 'node_modules')
+  const manifest = JSON.parse(stripJsonc(readFileSync(path.join(resourceRoot, 'manifest.jsonc'), 'utf8')))
+  const packages = []
+  function inspect(directory) {
+    const metadata = path.join(directory, 'package.json')
+    if (existsSync(metadata)) {
+      const raw = readFileSync(metadata, 'utf8')
+      const pkg = JSON.parse(raw)
+      packages.push({ path: path.relative(modules, metadata).split(path.sep).join('/'), name: pkg.name, version: pkg.version, sha256: createHash('sha256').update(raw).digest('hex') })
+      assert.notEqual(pkg.name, '@hanamesh/dsh-app-host', 'AppHost must not be packaged')
+      assert.notEqual(pkg.name, '@hanamesh/hanamesh', 'old aggregate seed must not be packaged')
+      for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'])
+        assert(!Object.hasOwn(pkg[field] ?? {}, '@hanamesh/dsh-app-host'), `${pkg.name} requires AppHost`)
+    }
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      assert(!entry.isSymbolicLink(), `packaged resources must be materialized: ${path.join(directory, entry.name)}`)
+      if (entry.isDirectory())
+        inspect(path.join(directory, entry.name))
+    }
+  }
+  inspect(modules)
+  const deployedSeeds = []
+  for (const [name, version] of seeds) {
+    const pkg = JSON.parse(readFileSync(path.join(modules, name, 'package.json'), 'utf8'))
+    assert.equal(pkg.version, version, `${name} version differs from the approved seed`)
+    const entries = manifest.plugins['built-in'].filter(entry => entry.package === name)
+    assert.equal(entries.length, 1, `${name} must have one built-in entry`)
+    assert.equal(entries[0].spec, `${name}@${version}`)
+    const profile = path.resolve(modules, name, pkg.dsh.bundle.patch)
+    assert(profile.startsWith(`${path.resolve(modules, name)}${path.sep}`), `${name} patch escapes its package`)
+    const patch = readFileSync(profile, 'utf8')
+    assert(!patch.includes('@hanamesh/dsh-app-host'), `${name} patch still inserts AppHost`)
+    deployedSeeds.push({ name, version, patchSha256: createHash('sha256').update(patch).digest('hex') })
+  }
+  for (const name of ['@hanamesh/dsh-app-host', '@hanamesh/hanamesh'])
+    assert(!manifest.plugins['built-in'].some(entry => entry.package === name || entry.id === name), `${name} remains in the deployed manifest`)
+
+  const core = JSON.parse(readFileSync(path.join(modules, '@hanamesh/core/package.json'), 'utf8'))
+  assert(!core.hanameshSuite?.components.some(row => row.moduleName === '@hanamesh/dsh-app-host'), 'Core needs a release that no longer requires AppHost')
+  const members = core.hanameshSuite.components.map(row => row.moduleName)
+  assert.deepEqual(new Set([core.name, ...members]), new Set(seeds.map(([name]) => name)), 'seed combination differs from the Core suite declaration')
+  for (const file of ['suite.profile.json', 'suite.manifest.json']) {
+    const profile = path.join(modules, '@hanamesh/core/profile', file)
+    if (existsSync(profile)) {
+      const data = JSON.parse(readFileSync(profile, 'utf8'))
+      assert(!data.components.some(row => row.moduleName === '@hanamesh/dsh-app-host'), `Core ${file} still requires AppHost`)
+      assert.deepEqual(new Set(data.components.map(row => row.moduleName)), new Set(members), `Core ${file} members differ from its package declaration`)
+    }
+  }
+  packages.sort((a, b) => a.path.localeCompare(b.path, 'en'))
+  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), seeds: deployedSeeds, appHostPresent: false })}\n`)
+}
+
 function assets() {
+  verifySeeds()
   brand()
   const modules = path.join(resources, 'node_modules')
-  const suite = JSON.parse(readFileSync(path.join(modules, '@hanamesh/hanamesh/package.json'), 'utf8'))
-  const core = JSON.parse(readFileSync(path.join(modules, '@hanamesh/core/package.json'), 'utf8'))
-  assert.equal(suite.version, '0.1.9')
-  assert.equal(core.version, '0.3.40')
-  const suiteRequire = createRequire(path.join(modules, '@hanamesh/hanamesh/package.json'))
-  const suiteCore = JSON.parse(readFileSync(suiteRequire.resolve('@hanamesh/core/package.json'), 'utf8'))
-  assert.equal(suiteCore.version, '0.3.40', 'suite must resolve the approved Core seed')
-  const appHost = JSON.parse(readFileSync(path.join(modules, '@hanamesh/dsh-app-host/package.json'), 'utf8'))
-  const suiteAppHost = JSON.parse(readFileSync(suiteRequire.resolve('@hanamesh/dsh-app-host/package.json'), 'utf8'))
-  assert.equal(appHost.version, '0.6.30')
-  assert.equal(suiteAppHost.version, '0.6.30', 'suite must resolve the repaired AppHost seed')
-  const usage = JSON.parse(readFileSync(path.join(modules, '@hanamesh/usage/package.json'), 'utf8'))
-  const suiteUsage = JSON.parse(readFileSync(suiteRequire.resolve('@hanamesh/usage/package.json'), 'utf8'))
-  assert.equal(usage.version, '0.3.0-rc.20')
-  assert.equal(suiteUsage.version, '0.3.0-rc.20', 'suite must resolve the repaired Usage seed')
-  const suiteProfile = path.join(modules, '@hanamesh/hanamesh/cordis.patch.yml')
-  assert(existsSync(suiteProfile))
   if (channel === 'staging') {
-    for (const profile of [suiteProfile, path.join(modules, '@hanamesh/core/profile/cordis.patch.yml')]) {
-      let patch = readFileSync(profile, 'utf8')
-      for (const [before, after] of [
-        ['serverOrigin: https://api.hanamesh.com', 'serverOrigin: https://staging-api.hanamesh.com'],
-        ['websiteOrigin: https://market.hanamesh.com', 'websiteOrigin: https://staging.hanamesh.com'],
-      ]) {
-        assert.equal(patch.split(before).length - 1, 1, `Core packaging anchor changed: ${before}`)
-        patch = patch.replace(before, after)
-      }
-      writeFileSync(profile, patch)
+    const profile = path.join(modules, '@hanamesh/core/profile/cordis.patch.yml')
+    let patch = readFileSync(profile, 'utf8')
+    for (const [before, after] of [
+      ['serverOrigin: https://api.hanamesh.com', 'serverOrigin: https://staging-api.hanamesh.com'],
+      ['websiteOrigin: https://market.hanamesh.com', 'websiteOrigin: https://staging.hanamesh.com'],
+    ]) {
+      assert.equal(patch.split(before).length - 1, 1, `Core packaging anchor changed: ${before}`)
+      patch = patch.replace(before, after)
     }
-    const config = JSON.stringify({
-      library: {
-        sources: [{ manifestUrl: 'https://staging.hanamesh.com/catalog-source.json?view=hanamesh', enabled: true }],
-        handoff: { allowedOrigins: ['https://staging.hanamesh.com'] },
-      },
-    })
-    for (const profile of [suiteProfile, path.join(modules, '@hanamesh/dsh-app-host/profile/cordis.patch.yml')]) {
-      const patch = readFileSync(profile, 'utf8')
-      const anchor = 'name: \'@hanamesh/dsh-app-host\'\n      config: {}'
-      const standalone = 'name: \'@hanamesh/dsh-app-host\'\n    config: {}'
-      const expected = profile === suiteProfile ? anchor : standalone
-      assert.equal(patch.split(expected).length - 1, 1, 'AppHost packaging anchor changed')
-      writeFileSync(profile, patch.replace(expected, expected.replace('{}', config)))
-    }
+    writeFileSync(profile, patch)
   }
 }
 
@@ -146,6 +175,9 @@ switch (command) {
     break
   case 'brand':
     brand()
+    break
+  case 'verify-seeds':
+    verifySeeds(args[0] ? path.resolve(args[0]) : resources)
     break
   case 'assets':
     assets()
@@ -166,9 +198,9 @@ switch (command) {
     const channelConfig = channel === 'staging'
       ? ['--config', JSON.stringify({ identifier: 'com.hanamesh.desktop.staging', productName: 'HanaMesh Staging' })]
       : []
-    run(['tauri', 'build', '--config', config, ...channelConfig, ...args], { DSH_DISTRO_MANAGED: '1' })
+    run(['tauri', 'build', '--config', config, ...channelConfig, ...args], { DSH_DISTRO_MANAGED: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
     break
   }
   default:
-    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|brand|assets|frontend|build [tauri build options]')
+    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|brand|verify-seeds [resources path]|assets|frontend|build [tauri build options]')
 }
