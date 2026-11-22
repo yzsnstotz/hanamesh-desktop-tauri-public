@@ -12,7 +12,7 @@ const desktop = path.join(root, 'apps/desktop')
 const resources = path.join(desktop, 'src-tauri/resources')
 const seeds = [
   ['@hanamesh/core', '0.3.41', 'HanaMesh Core', 'hanamesh-core'],
-  ['@hanamesh/market', '0.1.3', 'HanaMesh Market', 'hanamesh-core'],
+  ['@hanamesh/market', '0.1.4', 'HanaMesh Market', 'hanamesh-core'],
   ['@hanamesh/usage', '0.3.0-rc.20', 'HanaMesh Usage', 'hanamesh-usage'],
   ['@hanamesh/theme', '0.1.0', 'HanaMesh Theme', 'hanamesh-core'],
 ]
