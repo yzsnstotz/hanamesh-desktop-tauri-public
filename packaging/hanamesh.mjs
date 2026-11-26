@@ -198,7 +198,17 @@ switch (command) {
     const channelConfig = channel === 'staging'
       ? ['--config', JSON.stringify({ identifier: 'com.hanamesh.desktop.staging', productName: 'HanaMesh Staging' })]
       : []
-    run(['tauri', 'build', '--config', config, ...channelConfig, ...args], { DSH_DISTRO_MANAGED: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
+    const macConfig = []
+    if (process.platform === 'darwin') {
+      const macBundle = JSON.parse(readFileSync(path.join(desktop, 'src-tauri/tauri.macos-bundle.conf.json'), 'utf8'))
+      macConfig.push('--config', JSON.stringify({
+        bundle: {
+          resources: { 'target/electron': null },
+          macOS: { files: macBundle.bundle.macOS.files },
+        },
+      }))
+    }
+    run(['tauri', 'build', '--config', config, ...channelConfig, ...macConfig, ...args], { DSH_DISTRO_MANAGED: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
     break
   }
   default:
