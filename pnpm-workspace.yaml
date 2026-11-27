@@ -160,6 +160,7 @@ catalog:
   '@genapi/pipeline': ^4.1.4
   '@genapi/presets': ^4.1.4
   '@hanamesh/core': 0.3.41
+  '@hanamesh/brand-locales': 0.2.0
   '@hanamesh/market': 0.1.4
   '@hanamesh/theme': 0.1.0
   '@hanamesh/usage': 0.3.0-rc.20

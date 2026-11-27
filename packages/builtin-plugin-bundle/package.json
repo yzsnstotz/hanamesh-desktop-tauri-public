@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
+    "@hanamesh/brand-locales": "catalog:",
     "@hanamesh/core": "catalog:",
     "@hanamesh/market": "catalog:",
     "@hanamesh/theme": "catalog:",

@@ -148,6 +148,13 @@
         "spec": "@hanamesh/market@0.1.4",
         "name": "HanaMesh Market",
         "repo": "https://github.com/yzsnstotz/hanamesh-core"
+      },
+      {
+        "id": "@hanamesh/brand-locales",
+        "package": "@hanamesh/brand-locales",
+        "spec": "@hanamesh/brand-locales@0.2.0",
+        "name": "HanaMesh Desktop Languages",
+        "repo": "https://github.com/yzsnstotz/hanamesh-brand"
       }
     ],
     "preset": [

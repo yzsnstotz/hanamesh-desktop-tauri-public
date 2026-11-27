@@ -16,6 +16,8 @@ const seeds = [
   ['@hanamesh/usage', '0.3.0-rc.20', 'HanaMesh Usage', 'hanamesh-usage'],
   ['@hanamesh/theme', '0.1.0', 'HanaMesh Theme', 'hanamesh-core'],
 ]
+const localePack = ['@hanamesh/brand-locales', '0.2.0', 'HanaMesh Desktop Languages', 'hanamesh-brand']
+const profilePackages = [...seeds, localePack]
 const channel = process.env.HANAMESH_CHANNEL ?? 'staging'
 assert(['staging', 'production'].includes(channel), 'HANAMESH_CHANNEL must be staging or production')
 
@@ -41,6 +43,8 @@ function verify() {
     assert(!readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8').includes(name), `${name} remains in the lockfile`)
     assert(!current.plugins['built-in'].some(entry => entry.package === name || entry.id === name), `${name} remains in the seed manifest`)
   }
+  assert(!current.plugins['built-in'].some(entry => entry.package === '@hanamesh/brand' || entry.id === '@hanamesh/brand'),
+    'the desktop profile must activate the language pack separately from the Brand visual plugin')
   process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 0, corePolicy: 'upstream' })}\n`)
 }
 
@@ -60,7 +64,7 @@ function prepare() {
   const file = path.join(resources, 'manifest.jsonc')
   let raw = readFileSync(file, 'utf8')
   const manifest = JSON.parse(stripJsonc(raw))
-  for (const [name, version, label, repo] of seeds) {
+  for (const [name, version, label, repo] of profilePackages) {
     const seed = { id: name, package: name, spec: `${name}@${version}`, name: label, repo: `https://github.com/yzsnstotz/${repo}` }
     const installed = manifest.plugins['built-in'].find(entry => entry.id === seed.id)
     if (installed) {
@@ -105,6 +109,7 @@ function verifySeeds(resourceRoot = resources) {
       packages.push({ path: path.relative(modules, metadata).split(path.sep).join('/'), name: pkg.name, version: pkg.version, sha256: createHash('sha256').update(raw).digest('hex') })
       assert.notEqual(pkg.name, '@hanamesh/dsh-app-host', 'AppHost must not be packaged')
       assert.notEqual(pkg.name, '@hanamesh/hanamesh', 'old aggregate seed must not be packaged')
+      assert.notEqual(pkg.name, '@hanamesh/brand', 'the visual Brand plugin must not be packaged with the locale entry')
       for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'])
         assert(!Object.hasOwn(pkg[field] ?? {}, '@hanamesh/dsh-app-host'), `${pkg.name} requires AppHost`)
     }
@@ -115,9 +120,10 @@ function verifySeeds(resourceRoot = resources) {
     }
   }
   inspect(modules)
-  const deployedSeeds = []
-  for (const [name, version] of seeds) {
+  const deployedPackages = []
+  for (const [name, version] of profilePackages) {
     const pkg = JSON.parse(readFileSync(path.join(modules, name, 'package.json'), 'utf8'))
+    assert.equal(pkg.name, name, `${name} metadata identifies a different package`)
     assert.equal(pkg.version, version, `${name} version differs from the approved seed`)
     const entries = manifest.plugins['built-in'].filter(entry => entry.package === name)
     assert.equal(entries.length, 1, `${name} must have one built-in entry`)
@@ -126,8 +132,15 @@ function verifySeeds(resourceRoot = resources) {
     assert(profile.startsWith(`${path.resolve(modules, name)}${path.sep}`), `${name} patch escapes its package`)
     const patch = readFileSync(profile, 'utf8')
     assert(!patch.includes('@hanamesh/dsh-app-host'), `${name} patch still inserts AppHost`)
-    deployedSeeds.push({ name, version, patchSha256: createHash('sha256').update(patch).digest('hex') })
+    deployedPackages.push({ name, version, patchSha256: createHash('sha256').update(patch).digest('hex') })
   }
+  const localeRoot = path.join(modules, localePack[0])
+  const localeMetadata = JSON.parse(readFileSync(path.join(localeRoot, 'package.json'), 'utf8'))
+  assert.equal(localeMetadata.dsh.client.platform, 'web')
+  assert.deepEqual(localeMetadata.dsh.client.inject, ['@deepseek-ai/dsh-client-locale'])
+  assert.equal(localeMetadata.exports['./client'], './lib/client.js')
+  const localeClient = readFileSync(path.join(localeRoot, 'lib/client.js'))
+  const deployedLocalePack = { ...deployedPackages.pop(), clientSha256: createHash('sha256').update(localeClient).digest('hex') }
   for (const name of ['@hanamesh/dsh-app-host', '@hanamesh/hanamesh'])
     assert(!manifest.plugins['built-in'].some(entry => entry.package === name || entry.id === name), `${name} remains in the deployed manifest`)
 
@@ -144,7 +157,7 @@ function verifySeeds(resourceRoot = resources) {
     }
   }
   packages.sort((a, b) => a.path.localeCompare(b.path, 'en'))
-  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), seeds: deployedSeeds, appHostPresent: false })}\n`)
+  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), seeds: deployedPackages, localePack: deployedLocalePack, appHostPresent: false })}\n`)
 }
 
 function assets() {
