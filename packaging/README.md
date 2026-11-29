@@ -14,7 +14,7 @@ The packaging overlay uses Tauri's official `--config` merge to set application 
 
 The desktop profile activates `@hanamesh/brand-locales` as a separate built-in package through its own `dsh.bundle.patch`. The package adds the Korean, Vietnamese and Indonesian choices to the existing DSH selector. `verify-seeds` records this package separately in `localePack` and checks the four suite members in `seeds`. Before preparing an installer, lock the official Core, Market and language-pack releases and check the actual deployed resources.
 
-AppHost is excluded from the dependency graph and seed profile without a compatibility switch. Packaging inspects the deployed package tree and rejects AppHost packages or dependency edges. It also rejects Core releases whose suite declaration still requires AppHost. The exact released inputs are Core 0.3.41 and Market 0.1.4. The desktop seed profile uses Core's four-member declaration without the old aggregate seed.
+AppHost is excluded from the dependency graph and seed profile without a compatibility switch. Packaging inspects the deployed package tree and rejects AppHost packages or dependency edges. It also rejects Core releases whose suite declaration still requires AppHost. The exact released inputs are Core 0.3.42, Market 0.2.0 and Brand locales 0.2.0. The desktop seed profile uses Core's four-member declaration without the old aggregate seed.
 
 The build sets upstream's existing `DSH_DISTRO_MANAGED=1` compiler variable. This disables the desktop installer's update channel; it does not disable DSH core updates. The upstream UI may describe this as updating through the installation channel. About information retains upstream attribution and may query its release date; that is not an installer handoff. No update URL or executable bytes are patched. Runtime verification is required before distributing any package.
 
@@ -24,7 +24,7 @@ Configuration references: [Tauri config](https://v2.tauri.app/reference/config/)
 
 To check renderer branding independently of seed deployment, build the upstream renderer with `CI=true pnpm --filter dsh-desktop build`, then run `node packaging/hanamesh.mjs brand`. This checks the expected generated title and copies the approved favicon; it does not validate seed deployment or native installers.
 
-Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. Usage stays 0.3.0-rc.20 and Theme stays 0.1.0. The new Core release and the confirmed Market input must be frozen before native installer validation.
+Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. Usage stays 0.3.0-rc.20 and Theme stays 0.1.0. The desktop lock records the three published inputs and their registry integrity values for native installer validation.
 
 After the release inputs are frozen, verify deployed seeds before packaging and repeat against the actual unpacked installer resources:
 

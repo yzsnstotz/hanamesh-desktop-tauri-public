@@ -97,9 +97,11 @@ minimumReleaseAgeExclude:
   - '@overlastic/react@0.9.1'
   # Owner 2026-11-05 exact-pin rule and coordinator 2026-11-22 ruling: API contracts 0.27.0 archive verified independently.
   - '@hanamesh/api-contracts@0.27.0'
-  - '@hanamesh/core@0.3.41'
-  # Coordinator 2026-11-22 exact first-party rule; public npm integrity independently matched CL7bD release014 readback.
-  - '@hanamesh/market@0.1.4'
+  - '@hanamesh/core@0.3.42'
+  # Coordinator-approved exact desktop packages with verified public npm integrity.
+  - '@hanamesh/market@0.2.0'
+  - '@hanamesh/brand-locales@0.2.0'
+  - '@hanamesh/api-contracts@0.31.0'
   - '@hanamesh/usage@0.3.0-rc.20'
 
 trustPolicy: no-downgrade
@@ -159,9 +161,9 @@ catalog:
   '@genapi/core': ^4.1.4
   '@genapi/pipeline': ^4.1.4
   '@genapi/presets': ^4.1.4
-  '@hanamesh/core': 0.3.41
+  '@hanamesh/core': 0.3.42
   '@hanamesh/brand-locales': 0.2.0
-  '@hanamesh/market': 0.1.4
+  '@hanamesh/market': 0.2.0
   '@hanamesh/theme': 0.1.0
   '@hanamesh/usage': 0.3.0-rc.20
   '@modelcontextprotocol/client': 2.2.0

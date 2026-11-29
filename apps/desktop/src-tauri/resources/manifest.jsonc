@@ -124,7 +124,7 @@
       {
         "id": "@hanamesh/core",
         "package": "@hanamesh/core",
-        "spec": "@hanamesh/core@0.3.41",
+        "spec": "@hanamesh/core@0.3.42",
         "name": "HanaMesh Core",
         "repo": "https://github.com/yzsnstotz/hanamesh-core"
       },
@@ -145,7 +145,7 @@
       {
         "id": "@hanamesh/market",
         "package": "@hanamesh/market",
-        "spec": "@hanamesh/market@0.1.4",
+        "spec": "@hanamesh/market@0.2.0",
         "name": "HanaMesh Market",
         "repo": "https://github.com/yzsnstotz/hanamesh-core"
       },
