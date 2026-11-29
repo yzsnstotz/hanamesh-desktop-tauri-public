@@ -10,7 +10,7 @@ CI=true pnpm install --frozen-lockfile
 HANAMESH_CHANNEL=staging node packaging/hanamesh.mjs build --bundles dmg
 ```
 
-The packaging overlay uses Tauri's official `--config` merge to set application identity, application/NSIS/notification icons and permission descriptions. The frontend title/favicon are replaced only in generated `dist`. Individual Core, Market, Usage and Theme seed entries use their normal `dsh.bundle.patch` metadata through the original build-plugins script. The old aggregate seed is removed because it installs AppHost transitively. Staging replaces only the deployed Core API and website configuration. Every replacement checks its expected anchor and fails if upstream changes it.
+The packaging overlay uses Tauri's official `--config` merge to set application identity, application/NSIS/notification icons and permission descriptions. The frontend title/favicon are replaced only in generated `dist`. Individual Core, Market, Usage and Theme seed entries use their normal `dsh.bundle.patch` metadata through the original build-plugins script. The old aggregate seed is removed because it installs AppHost transitively. Staging sets the deployed Core and Market website and API origins to the staging hosts. Production uses the released plugin configuration and defaults. Each staging rewrite checks its expected package anchor.
 
 The desktop profile activates `@hanamesh/brand-locales` as a separate built-in package through its own `dsh.bundle.patch`. The package adds the Korean, Vietnamese and Indonesian choices to the existing DSH selector. `verify-seeds` records this package separately in `localePack` and checks the four suite members in `seeds`. Before preparing an installer, lock the official Core, Market and language-pack releases and check the actual deployed resources.
 
@@ -26,13 +26,13 @@ To check renderer branding independently of seed deployment, build the upstream 
 
 Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. Usage stays 0.3.0-rc.20 and Theme stays 0.1.0. The desktop lock records the three published inputs and their registry integrity values for native installer validation.
 
-After the release inputs are frozen, verify deployed seeds before packaging and repeat against the actual unpacked installer resources:
+Verify seeds after applying the channel configuration, then repeat the check against the actual unpacked installer resources:
 
 ```sh
-node packaging/hanamesh.mjs verify-seeds
-node packaging/hanamesh.mjs verify-seeds "$INSTALLER_RESOURCES"
+HANAMESH_CHANNEL=staging node packaging/hanamesh.mjs verify-seeds
+HANAMESH_CHANNEL=staging node packaging/hanamesh.mjs verify-seeds "$INSTALLER_RESOURCES"
 ```
 
-`INSTALLER_RESOURCES` is the directory containing the installed `manifest.jsonc` and `node_modules`, not the build source directory. Both checks are read-only. They reject AppHost packages and dependency edges, the old aggregate seed, AppHost patch entries, Core profiles that still require it, incorrect seed versions and symbolic links. The JSON receipt records package metadata and seed patch hashes. It does not replace the installer SHA256 or the runtime market launch/install checks.
+`INSTALLER_RESOURCES` contains the installed `manifest.jsonc` and `node_modules`. Use `HANAMESH_CHANNEL=production` for a production installer. Both checks are read-only. They reject AppHost packages and dependency edges, the old aggregate seed, AppHost patch entries, Core profiles that still require it, incorrect seed versions and symbolic links. The receipt records the channel, package metadata, seed patch hashes and the effective website and API origins for each packaged plugin. Usage, Theme and Brand locales have no independent origins. Runtime acceptance reads back the effective Core and Market origins from the isolated profile, compares them with the installer channel and checks the market catalog, installation and restart.
 
 The branding build fixes `CARGO_TARGET_DIR` to this checkout's `apps/desktop/src-tauri/target`, which is also the upstream artifact layout. This prevents inherited machine configuration from sending the build to a shared target. Use an isolated Cargo home and Rustup home; retain the upstream signing hook and do not supply personal signing credentials for validation builds.

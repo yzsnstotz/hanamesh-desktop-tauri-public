@@ -20,6 +20,11 @@ const localePack = ['@hanamesh/brand-locales', '0.2.0', 'HanaMesh Desktop Langua
 const profilePackages = [...seeds, localePack]
 const channel = process.env.HANAMESH_CHANNEL ?? 'staging'
 assert(['staging', 'production'].includes(channel), 'HANAMESH_CHANNEL must be staging or production')
+const originsByChannel = {
+  staging: { serverOrigin: 'https://staging-api.hanamesh.com', websiteOrigin: 'https://staging.hanamesh.com' },
+  production: { serverOrigin: 'https://api.hanamesh.com', websiteOrigin: 'https://market.hanamesh.com' },
+}
+const marketConfig = "    - id: hanamesh-market\n      name: '@hanamesh/market'\n      config: {}"
 
 function verify() {
   const baseline = '0e94af32828ace6f7c0403b41986b91eb141229d'
@@ -97,6 +102,28 @@ function brand() {
   copyFileSync(path.join(root, 'packaging/favicon.svg'), path.join(desktop, 'dist/favicon.svg'))
 }
 
+function verifyOrigins(name, packageRoot, patch) {
+  const config = patch.replace(/^[ \t]*#.*$/gm, '')
+  const keys = [...config.matchAll(/\b([A-Za-z]\w*Origin)['"]?[ \t]*:/g)].map(match => match[1])
+  const rows = [...config.matchAll(/^[ \t]+(serverOrigin|websiteOrigin):[ \t]+(https:\/\/[^\s#]+)[ \t]*(?:#.*)?$/gm)]
+  assert.deepEqual(keys, rows.map(match => match[1]), `${name} has an unrecognized origin declaration`)
+  assert.equal(new Set(keys).size, keys.length, `${name} has duplicate origin declarations`)
+  const configured = Object.fromEntries(rows.map(([, key, value]) => [key, value]))
+
+  if (name === '@hanamesh/market' && channel === 'production') {
+    assert.deepEqual(configured, {}, 'production Market must use its package defaults')
+    assert.equal(patch.split(marketConfig).length - 1, 1, 'Market default configuration changed')
+    const service = readFileSync(path.join(packageRoot, 'lib/service.js'), 'utf8')
+    for (const [key, origin] of Object.entries(originsByChannel.production))
+      assert(service.includes(`${key}:config.${key}??'${origin}'`), `Market default ${key} changed`)
+    return originsByChannel.production
+  }
+
+  const expected = name === '@hanamesh/core' || name === '@hanamesh/market' ? originsByChannel[channel] : null
+  assert.deepEqual(configured, expected ?? {}, `${name} origins do not match the ${channel} channel`)
+  return expected
+}
+
 function verifySeeds(resourceRoot = resources) {
   const modules = path.join(resourceRoot, 'node_modules')
   const manifest = JSON.parse(stripJsonc(readFileSync(path.join(resourceRoot, 'manifest.jsonc'), 'utf8')))
@@ -122,17 +149,19 @@ function verifySeeds(resourceRoot = resources) {
   inspect(modules)
   const deployedPackages = []
   for (const [name, version] of profilePackages) {
-    const pkg = JSON.parse(readFileSync(path.join(modules, name, 'package.json'), 'utf8'))
+    const packageRoot = path.resolve(modules, name)
+    const pkg = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'))
     assert.equal(pkg.name, name, `${name} metadata identifies a different package`)
     assert.equal(pkg.version, version, `${name} version differs from the approved seed`)
     const entries = manifest.plugins['built-in'].filter(entry => entry.package === name)
     assert.equal(entries.length, 1, `${name} must have one built-in entry`)
     assert.equal(entries[0].spec, `${name}@${version}`)
-    const profile = path.resolve(modules, name, pkg.dsh.bundle.patch)
-    assert(profile.startsWith(`${path.resolve(modules, name)}${path.sep}`), `${name} patch escapes its package`)
+    const profile = path.resolve(packageRoot, pkg.dsh.bundle.patch)
+    assert(profile.startsWith(`${packageRoot}${path.sep}`), `${name} patch escapes its package`)
     const patch = readFileSync(profile, 'utf8')
     assert(!patch.includes('@hanamesh/dsh-app-host'), `${name} patch still inserts AppHost`)
-    deployedPackages.push({ name, version, patchSha256: createHash('sha256').update(patch).digest('hex') })
+    const origins = verifyOrigins(name, packageRoot, patch)
+    deployedPackages.push({ name, version, origins, patchSha256: createHash('sha256').update(patch).digest('hex') })
   }
   const localeRoot = path.join(modules, localePack[0])
   const localeMetadata = JSON.parse(readFileSync(path.join(localeRoot, 'package.json'), 'utf8'))
@@ -157,25 +186,33 @@ function verifySeeds(resourceRoot = resources) {
     }
   }
   packages.sort((a, b) => a.path.localeCompare(b.path, 'en'))
-  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), seeds: deployedPackages, localePack: deployedLocalePack, appHostPresent: false })}\n`)
+  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), seeds: deployedPackages, localePack: deployedLocalePack, appHostPresent: false })}\n`)
+}
+
+function applyStagingOrigins() {
+  const modules = path.join(resources, 'node_modules')
+  const coreProfile = path.join(modules, '@hanamesh/core/profile/cordis.patch.yml')
+  const marketProfile = path.join(modules, '@hanamesh/market/cordis.patch.yml')
+  let corePatch = readFileSync(coreProfile, 'utf8')
+  const marketPatch = readFileSync(marketProfile, 'utf8')
+  const marketOrigins = []
+  for (const [key, origin] of Object.entries(originsByChannel.staging)) {
+    const before = `${key}: ${originsByChannel.production[key]}`
+    assert.equal(corePatch.split(before).length - 1, 1, `Core packaging anchor changed: ${before}`)
+    corePatch = corePatch.replace(before, `${key}: ${origin}`)
+    marketOrigins.push(`        ${key}: ${origin}`)
+  }
+  assert.equal(marketPatch.split(marketConfig).length - 1, 1, 'Market packaging configuration anchor changed')
+  const stagingMarket = marketConfig.replace('config: {}', ['config:', ...marketOrigins].join('\n'))
+  writeFileSync(coreProfile, corePatch)
+  writeFileSync(marketProfile, marketPatch.replace(marketConfig, stagingMarket))
 }
 
 function assets() {
+  if (channel === 'staging')
+    applyStagingOrigins()
   verifySeeds()
   brand()
-  const modules = path.join(resources, 'node_modules')
-  if (channel === 'staging') {
-    const profile = path.join(modules, '@hanamesh/core/profile/cordis.patch.yml')
-    let patch = readFileSync(profile, 'utf8')
-    for (const [before, after] of [
-      ['serverOrigin: https://api.hanamesh.com', 'serverOrigin: https://staging-api.hanamesh.com'],
-      ['websiteOrigin: https://market.hanamesh.com', 'websiteOrigin: https://staging.hanamesh.com'],
-    ]) {
-      assert.equal(patch.split(before).length - 1, 1, `Core packaging anchor changed: ${before}`)
-      patch = patch.replace(before, after)
-    }
-    writeFileSync(profile, patch)
-  }
 }
 
 const [command, ...args] = process.argv.slice(2)
