@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -102,7 +103,7 @@ function brand() {
   copyFileSync(path.join(root, 'packaging/favicon.svg'), path.join(desktop, 'dist/favicon.svg'))
 }
 
-function verifyOrigins(name, packageRoot, patch) {
+function verifyOrigins(name, packageRoot, patch, target = channel) {
   const config = patch.replace(/^[ \t]*#.*$/gm, '')
   const keys = [...config.matchAll(/\b([A-Za-z]\w*Origin)['"]?[ \t]*:/g)].map(match => match[1])
   const rows = [...config.matchAll(/^[ \t]+(serverOrigin|websiteOrigin):[ \t]+(https:\/\/[^\s#]+)[ \t]*(?:#.*)?$/gm)]
@@ -110,7 +111,7 @@ function verifyOrigins(name, packageRoot, patch) {
   assert.equal(new Set(keys).size, keys.length, `${name} has duplicate origin declarations`)
   const configured = Object.fromEntries(rows.map(([, key, value]) => [key, value]))
 
-  if (name === '@hanamesh/market' && channel === 'production') {
+  if (name === '@hanamesh/market' && target === 'production') {
     assert.deepEqual(configured, {}, 'production Market must use its package defaults')
     assert.equal(patch.split(marketConfig).length - 1, 1, 'Market default configuration changed')
     const service = readFileSync(path.join(packageRoot, 'lib/service.js'), 'utf8')
@@ -119,8 +120,8 @@ function verifyOrigins(name, packageRoot, patch) {
     return originsByChannel.production
   }
 
-  const expected = name === '@hanamesh/core' || name === '@hanamesh/market' ? originsByChannel[channel] : null
-  assert.deepEqual(configured, expected ?? {}, `${name} origins do not match the ${channel} channel`)
+  const expected = name === '@hanamesh/core' || name === '@hanamesh/market' ? originsByChannel[target] : null
+  assert.deepEqual(configured, expected ?? {}, `${name} origins do not match the ${target} channel`)
   return expected
 }
 
@@ -189,8 +190,7 @@ function verifySeeds(resourceRoot = resources) {
   process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), seeds: deployedPackages, localePack: deployedLocalePack, appHostPresent: false })}\n`)
 }
 
-function applyStagingOrigins() {
-  const modules = path.join(resources, 'node_modules')
+function applyStagingOrigins(modules = path.join(resources, 'node_modules')) {
   const coreProfile = path.join(modules, '@hanamesh/core/profile/cordis.patch.yml')
   const marketProfile = path.join(modules, '@hanamesh/market/cordis.patch.yml')
   let corePatch = readFileSync(coreProfile, 'utf8')
@@ -206,6 +206,52 @@ function applyStagingOrigins() {
   const stagingMarket = marketConfig.replace('config: {}', ['config:', ...marketOrigins].join('\n'))
   writeFileSync(coreProfile, corePatch)
   writeFileSync(marketProfile, marketPatch.replace(marketConfig, stagingMarket))
+}
+
+// Dry per-channel origin check (owner 11-30 test trim, addition C): fetch the exact Core and Market seed
+// tarballs, apply each channel's packaging transform to a scratch copy and verify the origins the bundle
+// would ship, plus that no origin of the other channel survives. No frontend build, no Tauri bundle, no DMG.
+function dryOrigins(cacheRoot) {
+  const scratch = mkdtempSync(path.join(tmpdir(), 'hanamesh-dry-origins-'))
+  try {
+    const pristine = path.join(scratch, 'pristine')
+    for (const [name, version] of seeds.filter(([name]) => name === '@hanamesh/core' || name === '@hanamesh/market')) {
+      const target = path.join(pristine, name)
+      mkdirSync(target, { recursive: true })
+      let tarball
+      if (cacheRoot) {
+        tarball = path.join(cacheRoot, `${name.slice(1).replace('/', '-')}-${version}.tgz`)
+      }
+      else {
+        const packed = spawnSync('npm', ['pack', `${name}@${version}`, '--silent', '--pack-destination', scratch], { cwd: scratch, encoding: 'utf8', shell: process.platform === 'win32' })
+        assert.equal(packed.status, 0, `npm pack ${name}@${version} failed: ${packed.stderr}`)
+        tarball = path.join(scratch, packed.stdout.trim().split('\n').pop())
+      }
+      execFileSync('tar', ['-xzf', tarball, '-C', target, '--strip-components=1'])
+      assert.equal(JSON.parse(readFileSync(path.join(target, 'package.json'), 'utf8')).version, version, `${name} tarball differs from the approved seed`)
+    }
+    const patches = { '@hanamesh/core': 'profile/cordis.patch.yml', '@hanamesh/market': 'cordis.patch.yml' }
+    const report = []
+    for (const target of ['staging', 'production']) {
+      const modules = path.join(scratch, target)
+      cpSync(pristine, modules, { recursive: true })
+      if (target === 'staging')
+        applyStagingOrigins(modules)
+      const other = originsByChannel[target === 'staging' ? 'production' : 'staging']
+      for (const [name, file] of Object.entries(patches)) {
+        const packageRoot = path.join(modules, name)
+        const patch = readFileSync(path.join(packageRoot, file), 'utf8')
+        const origins = verifyOrigins(name, packageRoot, patch, target)
+        for (const origin of Object.values(other))
+          assert(!patch.split('\n').filter(line => !/^[ \t]*#/.test(line)).join('\n').includes(origin), `${target} ${name} still carries ${origin}`)
+        report.push({ channel: target, name, origins })
+      }
+    }
+    process.stdout.write(`${JSON.stringify({ dryOrigins: 'PASS', report })}\n`)
+  }
+  finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 }
 
 function assets() {
@@ -232,6 +278,9 @@ switch (command) {
   case 'assets':
     assets()
     break
+  case 'dry-origins':
+    dryOrigins(args[0] ? path.resolve(args[0]) : undefined)
+    break
   case 'frontend':
     prepare()
     run(['build:plugins'])
@@ -241,6 +290,7 @@ switch (command) {
   case 'build': {
     prepare()
     verify()
+    dryOrigins()
     run(['build:plugins'])
     run(['--filter', 'dsh-desktop', 'build'])
     assets()
@@ -262,5 +312,5 @@ switch (command) {
     break
   }
   default:
-    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|brand|verify-seeds [resources path]|assets|frontend|build [tauri build options]')
+    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|brand|verify-seeds [resources path]|assets|dry-origins [tarball dir]|frontend|build [tauri build options]')
 }

@@ -22,6 +22,8 @@ For development or smoke runs use an explicit empty isolated HOME and DSH_HOME, 
 
 Configuration references: [Tauri config](https://v2.tauri.app/reference/config/), [Tauri CLI](https://v2.tauri.app/reference/cli/). The distro switch is defined by this exact upstream revision in `apps/desktop/src-tauri/src/service/update/version.rs`.
 
+Per-channel origin check without building anything: `node packaging/hanamesh.mjs dry-origins` downloads the exact Core and Market seed tarballs (`npm pack`), applies each channel's packaging rewrite to a scratch copy and asserts that staging ships only staging origins and production only the package defaults, with no origin of the other channel left. `build` runs it first; gates run it alone (seconds, no DMG). Pass a directory of pre-fetched `hanamesh-core-<v>.tgz` / `hanamesh-market-<v>.tgz` to run offline.
+
 To check renderer branding independently of seed deployment, build the upstream renderer with `CI=true pnpm --filter dsh-desktop build`, then run `node packaging/hanamesh.mjs brand`. This checks the expected generated title and copies the approved favicon; it does not validate seed deployment or native installers.
 
 Seed versions use the existing workspace [pnpm catalog](https://pnpm.io/catalogs) convention: exact values in pnpm-workspace.yaml and catalog: references in the bundle manifest. Usage stays 0.3.0-rc.20 and Theme stays 0.1.0. The desktop lock records the three published inputs and their registry integrity values for native installer validation.
