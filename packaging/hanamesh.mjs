@@ -7,15 +7,16 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { stripJsonc } from '../scripts/bundle-metadata.mjs'
+import { writeWindowsInstallerConfig } from './windows-installer.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const desktop = path.join(root, 'apps/desktop')
 const resources = path.join(desktop, 'src-tauri/resources')
 const seeds = [
-  ['@hanamesh/core', '0.3.42', 'HanaMesh Core', 'hanamesh-core'],
-  ['@hanamesh/market', '0.2.0', 'HanaMesh Market', 'hanamesh-core'],
-  ['@hanamesh/usage', '0.3.0-rc.20', 'HanaMesh Usage', 'hanamesh-usage'],
-  ['@hanamesh/theme', '0.1.0', 'HanaMesh Theme', 'hanamesh-core'],
+  ['@hanamesh/core', '0.4.0', 'HanaMesh Core', 'hanamesh-core'],
+  ['@hanamesh/market', '0.3.2', 'HanaMesh Market', 'hanamesh-core'],
+  ['@hanamesh/usage', '0.4.1', 'HanaMesh Usage', 'hanamesh-usage'],
+  ['@hanamesh/theme', '0.2.1', 'HanaMesh Theme', 'hanamesh-core'],
 ]
 const localePack = ['@hanamesh/brand-locales', '0.2.0', 'HanaMesh Desktop Languages', 'hanamesh-brand']
 const profilePackages = [...seeds, localePack]
@@ -38,6 +39,19 @@ function verify() {
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
   ])
+  const brandIcons = JSON.parse(readFileSync(path.join(root, 'packaging/brand-icons.json'), 'utf8'))
+  for (const [file, sha256] of Object.entries(brandIcons)) {
+    assert.match(file, /^apps\/desktop\/src-tauri\/icons\/(?:[\w@.-]+\/)*[\w@.-]+\.(?:png|ico|icns)$/)
+    assert(!file.split('/').includes('..'), `invalid brand icon path: ${file}`)
+    assert.equal(createHash('sha256').update(readFileSync(path.join(root, file))).digest('hex'), sha256, `brand icon changed: ${file}`)
+    allowed.add(file)
+  }
+  const trayBuilder = 'apps/desktop/src-tauri/src/desktop/builder.rs'
+  const originalTray = execFileSync('git', ['show', `${baseline}:${trayBuilder}`], { cwd: root, encoding: 'utf8' })
+  assert.equal(originalTray.split('.icon_as_template(true)').length, 2, 'upstream tray template setting changed')
+  assert.equal(readFileSync(path.join(root, trayBuilder), 'utf8').replaceAll('\r\n', '\n'),
+    originalTray.replace('.icon_as_template(true)', '.icon_as_template(false)'), 'only the tray icon rendering mode may change')
+  allowed.add(trayBuilder)
   const unexpected = files.filter(file => !file.startsWith('packaging/') && !allowed.has(file))
   assert.deepEqual(unexpected, [], 'changes exceed branding, seed and packaging scope')
   const original = JSON.parse(stripJsonc(execFileSync('git', ['show', `${baseline}:apps/desktop/src-tauri/resources/manifest.jsonc`], { cwd: root, encoding: 'utf8' })))
@@ -51,7 +65,7 @@ function verify() {
   }
   assert(!current.plugins['built-in'].some(entry => entry.package === '@hanamesh/brand' || entry.id === '@hanamesh/brand'),
     'the desktop profile must activate the language pack separately from the Brand visual plugin')
-  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 0, corePolicy: 'upstream' })}\n`)
+  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 1, corePolicy: 'upstream' })}\n`)
 }
 
 function run(args, extra = {}) {
@@ -308,7 +322,10 @@ switch (command) {
         },
       }))
     }
-    run(['tauri', 'build', '--config', config, ...channelConfig, ...macConfig, ...args], { DSH_DISTRO_MANAGED: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
+    const windowsConfig = process.platform === 'win32'
+      ? ['--config', writeWindowsInstallerConfig(path.join(desktop, 'src-tauri'))]
+      : []
+    run(['tauri', 'build', '--config', config, ...channelConfig, ...macConfig, ...windowsConfig, ...args], { DSH_DISTRO_MANAGED: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
     break
   }
   default:
