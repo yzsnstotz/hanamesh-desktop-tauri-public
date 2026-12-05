@@ -100,6 +100,7 @@ minimumReleaseAgeExclude:
   - '@hanamesh/core@0.5.0'
   # Coordinator-approved exact desktop packages with verified public npm integrity.
   - '@hanamesh/market@0.4.0'
+  - '@hanamesh/hanamesh@0.2.1'
   - '@hanamesh/brand-locales@0.2.0'
   - '@hanamesh/usage@0.5.0'
 
@@ -133,6 +134,10 @@ packages:
   - apps/*
 
 overrides:
+  '@hanamesh/hanamesh@0.2.1>@hanamesh/usage': 0.5.0
+  '@hanamesh/hanamesh@0.2.1>@hanamesh/theme': 0.2.1
+  '@hanamesh/hanamesh@0.2.1>@hanamesh/market': 0.4.0
+  '@hanamesh/hanamesh@0.2.1>@hanamesh/core': 0.5.0
   '@expo/config': 57.0.9
   '@expo/config-plugins': 57.0.9
   '@expo/fingerprint': 0.20.13
@@ -160,11 +165,8 @@ catalog:
   '@genapi/core': ^4.1.4
   '@genapi/pipeline': ^4.1.4
   '@genapi/presets': ^4.1.4
-  '@hanamesh/core': 0.5.0
   '@hanamesh/brand-locales': 0.2.0
-  '@hanamesh/market': 0.4.0
-  '@hanamesh/theme': 0.2.1
-  '@hanamesh/usage': 0.5.0
+  '@hanamesh/hanamesh': 0.2.1
   '@modelcontextprotocol/client': 2.2.0
   '@tauri-apps/plugin-os': ^2.3.2
   '@tauri-apps/plugin-store': ^2.4.4

@@ -12,13 +12,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 use tauri::Manager;
 
-#[cfg(unix)]
-use super::process::{signal_exit_code, warn_if_inotify_watch_limit_low};
 use super::process::{
     HARNESS_PROCESS_EXITED_EVENT, LaunchGuard, OwnedProcess, has_owned_process, launch_guard,
     on_owned_process_exit_at, register_owned_process, stop, take_startup_sweep,
     terminate_stale_harness_processes,
 };
+#[cfg(unix)]
+use super::process::{signal_exit_code, warn_if_inotify_watch_limit_low};
 use super::status;
 #[cfg(windows)]
 use super::sweep::{dsh_bin_open_error, relaunch_marker_path, relaunch_via_shell_escape};
@@ -75,10 +75,10 @@ fn log_fatal_report(log_path: &PathBuf, report_path: &Path) {
     }
 }
 
-fn build_harness_args(
+fn build_harness_args<'a>(
     dsh_binary: &Path,
     profile: &str,
-    patch: Option<&Path>,
+    patches: impl IntoIterator<Item = &'a Path>,
     port: u16,
     heap_mb: Option<u32>,
     report_path: &Path,
@@ -107,7 +107,7 @@ fn build_harness_args(
         OsString::from("--profile"),
         OsString::from(profile),
     ]);
-    if let Some(patch) = patch {
+    for patch in patches {
         args.push(OsString::from("--patch"));
         args.push(patch.as_os_str().to_os_string());
     }
@@ -766,6 +766,10 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         log::warn!("ensure internal plugins failed: {e}");
     }
     mark_phase("ensure_internal_plugins", &mut phase_started);
+    crate::service::plugin::install_first_launch_bundles(&app_handle)
+        .await
+        .map_err(|error| format!("FIRST_LAUNCH_BUNDLES_FAILED: {error}"))?;
+    mark_phase("install_first_launch_bundles", &mut phase_started);
     // 预装插件完整性自检：清单引用的预装插件若在 node_modules 缺失产物，服务
     // 启动时 loader 会对每个缺失插件抛 ERR_MODULE_NOT_FOUND 而整体失败（issue
     // #90，日志特征 `Cannot find package`）。用 `pnpm install` 以现有 manifest +
@@ -1098,6 +1102,12 @@ pub(super) async fn launch_prepared(
         log::info!("Injecting local plugin HMR layer: {}", path.display());
     }
 
+    let app_handle = notifications
+        .get()
+        .ok_or("APP_HANDLE_UNAVAILABLE: launch handle was not set")?;
+    let channel_patch = crate::service::plugin::first_launch_channel_patch(app_handle)
+        .map_err(|error| format!("FIRST_LAUNCH_CHANNEL_PATCH_FAILED: {error}"))?;
+
     if let Some(parent) = pid_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -1142,7 +1152,10 @@ pub(super) async fn launch_prepared(
                         let mut args = build_harness_args(
                             &dsh_binary_path,
                             &active_profile,
-                            hmr_patch.as_deref(),
+                            channel_patch
+                                .as_deref()
+                                .into_iter()
+                                .chain(hmr_patch.as_deref()),
                             port,
                             heap_mb,
                             report_path,
@@ -1656,7 +1669,10 @@ mod tests {
                                         child,
                                         Some(std::time::Duration::from_secs(20)),
                                     )?;
-                                    assert!(exited.is_some(), "fixture must exit before probe returns");
+                                    assert!(
+                                        exited.is_some(),
+                                        "fixture must exit before probe returns"
+                                    );
                                     Ok(exited)
                                 } else {
                                     wait_harness(child, timeout)

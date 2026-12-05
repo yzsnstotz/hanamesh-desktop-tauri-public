@@ -122,34 +122,6 @@
         "repo": "https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/dsh-tauri-notification"
       },
       {
-        "id": "@hanamesh/core",
-        "package": "@hanamesh/core",
-        "spec": "@hanamesh/core@0.5.0",
-        "name": "HanaMesh Core",
-        "repo": "https://github.com/yzsnstotz/hanamesh-core"
-      },
-      {
-        "id": "@hanamesh/usage",
-        "package": "@hanamesh/usage",
-        "spec": "@hanamesh/usage@0.5.0",
-        "name": "HanaMesh Usage",
-        "repo": "https://github.com/yzsnstotz/hanamesh-usage"
-      },
-      {
-        "id": "@hanamesh/theme",
-        "package": "@hanamesh/theme",
-        "spec": "@hanamesh/theme@0.2.1",
-        "name": "HanaMesh Theme",
-        "repo": "https://github.com/yzsnstotz/hanamesh-core"
-      },
-      {
-        "id": "@hanamesh/market",
-        "package": "@hanamesh/market",
-        "spec": "@hanamesh/market@0.4.0",
-        "name": "HanaMesh Market",
-        "repo": "https://github.com/yzsnstotz/hanamesh-core"
-      },
-      {
         "id": "@hanamesh/brand-locales",
         "package": "@hanamesh/brand-locales",
         "spec": "@hanamesh/brand-locales@0.2.0",
@@ -157,7 +129,15 @@
         "repo": "https://github.com/yzsnstotz/hanamesh-brand"
       }
     ],
+    "first-launch": ["@hanamesh/hanamesh"],
     "preset": [
+      {
+        "id": "@hanamesh/hanamesh",
+        "package": "@hanamesh/hanamesh",
+        "spec": "@hanamesh/hanamesh@0.2.1",
+        "name": "HanaMesh",
+        "repo": "https://github.com/yzsnstotz/hanamesh-core"
+      },
       {
         "id": "dsh-neartoken",
         "spec": "dsh-neartoken",

@@ -4,10 +4,7 @@
   "private": true,
   "dependencies": {
     "@hanamesh/brand-locales": "catalog:",
-    "@hanamesh/core": "catalog:",
-    "@hanamesh/market": "catalog:",
-    "@hanamesh/theme": "catalog:",
-    "@hanamesh/usage": "catalog:",
+    "@hanamesh/hanamesh": "catalog:",
     "dsh-taiwind": "catalog:",
     "dsh-tauri": "workspace:*",
     "dsh-tauri-archive": "workspace:*",

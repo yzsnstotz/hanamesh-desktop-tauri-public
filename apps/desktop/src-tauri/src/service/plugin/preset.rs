@@ -687,6 +687,149 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// First-launch suites use the registry installer so that the user owns their
+/// updates and removal. A receipt is kept even after an intentional removal.
+pub(crate) async fn install_first_launch_bundles(app_handle: &AppHandle) -> Result<(), String> {
+    let Some(manifest) = config::manifest::read(app_handle) else {
+        return Ok(());
+    };
+    let first_launch = manifest.plugins.first_launch;
+    if first_launch.is_empty() {
+        return Ok(());
+    }
+
+    let profile = super::installed::profile_dir(app_handle);
+    let receipt = profile.join(".desktop-first-launch-bundles.json");
+    let mut seeded: std::collections::BTreeSet<String> = match std::fs::read_to_string(&receipt) {
+        Ok(text) => serde_json::from_str(&text).map_err(|error| error.to_string())?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(error) => return Err(error.to_string()),
+    };
+    let pending: Vec<_> = first_launch
+        .into_iter()
+        .filter(|id| !seeded.contains(id))
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let manifest_path = profile.join("package.json");
+    let raw = std::fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
+    let previous: super::installed::ProfilePackageJson =
+        serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+    if pending.iter().any(|id| id == "@hanamesh/hanamesh") {
+        // The 0.33.1 distribution registered these four packages as links to
+        // its own resources. Registry or external links are user-managed.
+        let resources = app_handle.path().resource_dir().ok();
+        if let Some(modules) = bundled_node_modules_root(resources.as_deref()) {
+            let obsolete: Vec<_> = ["core", "market", "usage", "theme"]
+                .map(|name| format!("@hanamesh/{name}"))
+                .into_iter()
+                .filter(|id| {
+                    previous.dependencies.get(id) == Some(&bundled_dep_spec(&modules.join(id)))
+                })
+                .collect();
+            if !obsolete.is_empty() {
+                super::remove_many(app_handle, &obsolete).await?;
+            }
+        }
+    }
+    let missing: Vec<_> = pending
+        .iter()
+        .filter(|id| !previous.dependencies.contains_key(id.as_str()))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        super::install(app_handle, &missing).await?;
+    }
+    let manifest = std::fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?;
+    let manifest: super::installed::ProfilePackageJson =
+        serde_json::from_str(&manifest).map_err(|error| error.to_string())?;
+    let bundles = manifest
+        .dsh
+        .and_then(|dsh| dsh.profile)
+        .map(|profile| profile.bundles);
+    if !bundles.is_some_and(|bundles| pending.iter().all(|id| bundles.contains(id))) {
+        return Err("FIRST_LAUNCH_BUNDLES_NOT_INSTALLED".into());
+    }
+    seeded.extend(pending);
+    let state = serde_json::to_string(&seeded).map_err(|error| error.to_string())?;
+    super::atomic_write::write_file_atomically(&receipt, &state).map_err(|error| error.to_string())
+}
+
+/// Launcher overlays are applied after DSH's profile patches. Leave an entry
+/// to the user's own configuration whenever they supplied one.
+pub(crate) fn first_launch_channel_patch(
+    app_handle: &AppHandle,
+) -> Result<Option<PathBuf>, String> {
+    let Some(manifest) = config::manifest::read(app_handle) else {
+        return Ok(None);
+    };
+    let profile = super::installed::profile_dir(app_handle);
+    let installed = super::installed::declared_packages_at(&profile).unwrap_or_default();
+    if !manifest
+        .plugins
+        .first_launch
+        .iter()
+        .any(|id| installed.contains(id))
+    {
+        return Ok(None);
+    }
+    let resources = app_handle.path().resource_dir().ok();
+    let Some(modules) = bundled_node_modules_root(resources.as_deref()) else {
+        return Ok(None);
+    };
+    let path = modules.join("hanamesh-channel.patch.yml");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let entries: Vec<serde_yaml::Value> = serde_yaml::from_str(&raw).map_err(|e| e.to_string())?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let mut overrides = HashSet::new();
+    for user in
+        super::patch_guard::patch_layer_paths(&profile, &config::get_dsh_data_path(app_handle))
+    {
+        match std::fs::read_to_string(user) {
+            Ok(raw) => {
+                let user = super::parse_patch_layer(&raw).map_err(|e| e.to_string())?;
+                if let Some(entries) = user.as_sequence() {
+                    for entry in entries {
+                        if let Some(id) = entry.get("id").and_then(serde_yaml::Value::as_str)
+                            && entry.get("config").is_some()
+                        {
+                            overrides.insert(id.to_string());
+                        }
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let kept: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            !entry
+                .get("id")
+                .and_then(serde_yaml::Value::as_str)
+                .is_some_and(|id| overrides.contains(id))
+        })
+        .collect();
+    if kept.is_empty() {
+        return Ok(None);
+    }
+    if kept.len() == entries.len() {
+        return Ok(Some(path));
+    }
+    let path = profile.join(".desktop-channel.patch.yml");
+    let rendered = serde_yaml::to_string(&kept).map_err(|e| e.to_string())?;
+    super::atomic_write::write_patch_layer_atomically(&path, &rendered)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(path))
+}
+
 /// 当前 `plugins` 节的内容指纹（十六进制 FNV-1a）。
 ///
 /// 指纹只覆盖插件节：清单同时承载引擎版本、宠物与依赖映射规范，改宠物不应把用户

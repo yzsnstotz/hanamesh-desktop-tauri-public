@@ -10,7 +10,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use tauri::{ Manager, Runtime};
+use tauri::{Manager, Runtime};
 
 /// 资源清单文件名
 pub const MANIFEST_FILE: &str = "manifest.jsonc";
@@ -49,6 +49,8 @@ pub struct Plugins {
     pub built_in: Vec<PluginEntry>,
     /// 社区预设插件
     pub preset: Vec<PluginEntry>,
+    #[serde(rename = "first-launch", skip_serializing_if = "Vec::is_empty")]
+    pub first_launch: Vec<String>,
 }
 
 /// 插件清单条目
@@ -336,7 +338,9 @@ pub fn with_manifest<R: Runtime, T>(
     let path = match manifest_path(app) {
         Some(path) => path,
         None => {
-            log::warn!("RESOURCE_MANIFEST_MISSING: {MANIFEST_FILE} not found in resource dir or source resources dir");
+            log::warn!(
+                "RESOURCE_MANIFEST_MISSING: {MANIFEST_FILE} not found in resource dir or source resources dir"
+            );
             return None;
         }
     };

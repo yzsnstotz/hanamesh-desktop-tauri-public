@@ -92,5 +92,6 @@ pub use recovery::{
     PluginRecoveryInfo, detect as detect_recovery, uninstall as uninstall_recovery,
 };
 pub(crate) use retire::uninstall as retire_deprecated_plugins;
+pub(crate) use preset::{first_launch_channel_patch, install_first_launch_bundles};
 pub(crate) use verify::ensure_preset_plugins;
 pub use watch::DshPlugin;

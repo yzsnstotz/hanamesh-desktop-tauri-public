@@ -18,8 +18,10 @@ const seeds = [
   ['@hanamesh/usage', '0.5.0', 'HanaMesh Usage', 'hanamesh-usage'],
   ['@hanamesh/theme', '0.2.1', 'HanaMesh Theme', 'hanamesh-core'],
 ]
+const suite = ['@hanamesh/hanamesh', '0.2.1']
 const localePack = ['@hanamesh/brand-locales', '0.2.0', 'HanaMesh Desktop Languages', 'hanamesh-brand']
 const profilePackages = [...seeds, localePack]
+const channelPatch = 'hanamesh-channel.patch.yml'
 const channel = process.env.HANAMESH_CHANNEL ?? 'staging'
 assert(['staging', 'production'].includes(channel), 'HANAMESH_CHANNEL must be staging or production')
 const originsByChannel = {
@@ -40,6 +42,11 @@ function verify() {
     'pnpm-workspace.yaml',
     'scripts/build-plugins.ts',
     'scripts/build-plugins.test.mjs',
+    'apps/desktop/src-tauri/src/config/manifest.rs',
+    'apps/desktop/src-tauri/src/service/plugin/mod.rs',
+    'apps/desktop/src-tauri/src/service/plugin/preset.rs',
+    'apps/desktop/src-tauri/src/service/workflow/launch.rs',
+    'docs/releases/desktop-hanamesh-suite.md',
   ])
   const brandIcons = JSON.parse(readFileSync(path.join(root, 'packaging/brand-icons.json'), 'utf8'))
   for (const [file, sha256] of Object.entries(brandIcons)) {
@@ -60,11 +67,12 @@ function verify() {
   const current = JSON.parse(stripJsonc(readFileSync(path.join(resources, 'manifest.jsonc'), 'utf8')))
   assert.deepEqual(current.engines, original.engines)
   assert.deepEqual(current.dependencies, original.dependencies)
-  const forbidden = ['@hanamesh/dsh-app-host', '@hanamesh/hanamesh']
+  const forbidden = ['@hanamesh/dsh-app-host']
   for (const name of forbidden) {
     assert(!readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8').includes(name), `${name} remains in the lockfile`)
     assert(!current.plugins['built-in'].some(entry => entry.package === name || entry.id === name), `${name} remains in the seed manifest`)
   }
+  verifyManifestSuite(current)
   assert(!current.plugins['built-in'].some(entry => entry.package === '@hanamesh/brand' || entry.id === '@hanamesh/brand'),
     'the desktop profile must activate the language pack separately from the Brand visual plugin')
   process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 2, corePolicy: 'upstream' })}\n`)
@@ -82,11 +90,24 @@ function run(args, extra = {}) {
   assert.equal(result.status, 0, `pnpm ${args.join(' ')} failed`)
 }
 
+function verifyManifestSuite(manifest) {
+  const [name, version] = suite
+  assert.deepEqual(manifest.plugins['first-launch'], [name], 'first launch must install only the published suite')
+  const items = manifest.plugins.preset.filter(entry => entry.id === name)
+  assert.equal(items.length, 1, 'suite must have one native preset')
+  assert.equal(items[0].package, name)
+  assert.equal(items[0].spec, `${name}@${version}`)
+  const roots = new Set([name, ...seeds.map(([member]) => member)])
+  assert(!manifest.plugins['built-in'].some(entry => roots.has(entry.package ?? entry.id)),
+    'suite and its members must remain native-managed')
+}
+
 function prepare() {
   const file = path.join(resources, 'manifest.jsonc')
   let raw = readFileSync(file, 'utf8')
   const manifest = JSON.parse(stripJsonc(raw))
-  for (const [name, version, label, repo] of profilePackages) {
+  verifyManifestSuite(manifest)
+  for (const [name, version, label, repo] of [localePack]) {
     const seed = { id: name, package: name, spec: `${name}@${version}`, name: label, repo: `https://github.com/yzsnstotz/${repo}` }
     const installed = manifest.plugins['built-in'].find(entry => entry.id === seed.id)
     if (installed) {
@@ -152,7 +173,6 @@ function verifySeeds(resourceRoot = resources) {
       const pkg = JSON.parse(raw)
       packages.push({ path: path.relative(modules, metadata).split(path.sep).join('/'), name: pkg.name, version: pkg.version, sha256: createHash('sha256').update(raw).digest('hex') })
       assert.notEqual(pkg.name, '@hanamesh/dsh-app-host', 'AppHost must not be packaged')
-      assert.notEqual(pkg.name, '@hanamesh/hanamesh', 'old aggregate seed must not be packaged')
       assert.notEqual(pkg.name, '@hanamesh/brand', 'the visual Brand plugin must not be packaged with the locale entry')
       for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies'])
         assert(!Object.hasOwn(pkg[field] ?? {}, '@hanamesh/dsh-app-host'), `${pkg.name} requires AppHost`)
@@ -164,6 +184,21 @@ function verifySeeds(resourceRoot = resources) {
     }
   }
   inspect(modules)
+  verifyManifestSuite(manifest)
+  const [suiteName, suiteVersion] = suite
+  const aggregate = packages.filter(entry => entry.name === suiteName)
+  assert.deepEqual(aggregate.map(({version}) => version), [suiteVersion])
+  const suiteRoot = path.join(modules, suiteName)
+  const suiteMetadata = JSON.parse(readFileSync(path.join(suiteRoot, 'package.json'), 'utf8'))
+  const suitePatch = readSuitePatch(modules)
+  const channelDefaults = readFileSync(path.join(modules, channelPatch), 'utf8')
+  assert.equal(channelDefaults, effectiveChannelPatch(suitePatch, channel), 'packaged profile defaults differ from the intended channel')
+  const membersInPatch = [...suitePatch.matchAll(/^      name: '(@hanamesh\/[a-z-]+)'$/gm)].map(match => match[1])
+  const requested = new Set(seeds.map(([name]) => name))
+  assert.equal(membersInPatch.length, requested.size)
+  assert.deepEqual(new Set(membersInPatch), requested, 'suite profile inserts changed')
+  assert.deepEqual(new Set(Object.keys(suiteMetadata.dependencies)), requested, 'suite dependency closure changed')
+  assert(!suitePatch.includes('@hanamesh/dsh-app-host'), 'suite patch includes AppHost')
   const deployedPackages = []
   for (const [name, version] of profilePackages) {
     const packageRoot = path.resolve(modules, name)
@@ -171,13 +206,18 @@ function verifySeeds(resourceRoot = resources) {
     assert.equal(pkg.name, name, `${name} metadata identifies a different package`)
     assert.equal(pkg.version, version, `${name} version differs from the approved seed`)
     const entries = manifest.plugins['built-in'].filter(entry => entry.package === name)
-    assert.equal(entries.length, 1, `${name} must have one built-in entry`)
-    assert.equal(entries[0].spec, `${name}@${version}`)
+    if (name === localePack[0]) {
+      assert.equal(entries.length, 1, `${name} must have one built-in entry`)
+      assert.equal(entries[0].spec, `${name}@${version}`)
+    } else {
+      assert.equal(entries.length, 0, `${name} is a dependency of the suite`)
+    }
     const profile = path.resolve(packageRoot, pkg.dsh.bundle.patch)
     assert(profile.startsWith(`${packageRoot}${path.sep}`), `${name} patch escapes its package`)
     const patch = readFileSync(profile, 'utf8')
     assert(!patch.includes('@hanamesh/dsh-app-host'), `${name} patch still inserts AppHost`)
-    const origins = verifyOrigins(name, packageRoot, patch)
+    verifyOrigins(name, packageRoot, patch, 'production')
+    const origins = name === '@hanamesh/core' || name === '@hanamesh/market' ? originsByChannel[channel] : null
     deployedPackages.push({ name, version, origins, patchSha256: createHash('sha256').update(patch).digest('hex') })
   }
   const localeRoot = path.join(modules, localePack[0])
@@ -187,7 +227,7 @@ function verifySeeds(resourceRoot = resources) {
   assert.equal(localeMetadata.exports['./client'], './lib/client.js')
   const localeClient = readFileSync(path.join(localeRoot, 'lib/client.js'))
   const deployedLocalePack = { ...deployedPackages.pop(), clientSha256: createHash('sha256').update(localeClient).digest('hex') }
-  for (const name of ['@hanamesh/dsh-app-host', '@hanamesh/hanamesh'])
+  for (const name of ['@hanamesh/dsh-app-host'])
     assert(!manifest.plugins['built-in'].some(entry => entry.package === name || entry.id === name), `${name} remains in the deployed manifest`)
 
   const core = JSON.parse(readFileSync(path.join(modules, '@hanamesh/core/package.json'), 'utf8'))
@@ -203,25 +243,32 @@ function verifySeeds(resourceRoot = resources) {
     }
   }
   packages.sort((a, b) => a.path.localeCompare(b.path, 'en'))
-  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), seeds: deployedPackages, localePack: deployedLocalePack, appHostPresent: false })}\n`)
+  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), suite: { name: suiteName, version: suiteVersion }, seeds: deployedPackages, localePack: deployedLocalePack, appHostPresent: false })}\n`)
 }
 
-function applyStagingOrigins(modules = path.join(resources, 'node_modules')) {
-  const coreProfile = path.join(modules, '@hanamesh/core/profile/cordis.patch.yml')
-  const marketProfile = path.join(modules, '@hanamesh/market/cordis.patch.yml')
-  let corePatch = readFileSync(coreProfile, 'utf8')
-  const marketPatch = readFileSync(marketProfile, 'utf8')
-  const marketOrigins = []
+function readSuitePatch(modules) {
+  const dir = path.join(modules, suite[0])
+  const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'))
+  assert.equal(pkg.name, suite[0])
+  assert.equal(pkg.version, suite[1])
+  const patch = path.resolve(dir, pkg.dsh.bundle.patch)
+  assert(patch.startsWith(`${dir}${path.sep}`), 'suite patch escapes its package')
+  return readFileSync(patch, 'utf8')
+}
+
+function effectiveChannelPatch(suitePatch, target) {
+  const coreEntry = /^    - id: hanamesh-core\n      name: '@hanamesh\/core'\n      config:\n((?:        [^\n]+\n)+)/m.exec(suitePatch)
+  assert(coreEntry, 'suite Core configuration changed')
+  assert.equal(suitePatch.split(marketConfig).length - 1, 1, 'suite Market configuration changed')
+  let coreConfig = coreEntry[1]
   for (const [key, origin] of Object.entries(originsByChannel.staging)) {
     const before = `${key}: ${originsByChannel.production[key]}`
-    assert.equal(corePatch.split(before).length - 1, 1, `Core packaging anchor changed: ${before}`)
-    corePatch = corePatch.replace(before, `${key}: ${origin}`)
-    marketOrigins.push(`        ${key}: ${origin}`)
+    assert.equal(coreConfig.split(before).length - 1, 1, `suite Core origin changed: ${key}`)
+    coreConfig = coreConfig.replace(before, `${key}: ${origin}`)
   }
-  assert.equal(marketPatch.split(marketConfig).length - 1, 1, 'Market packaging configuration anchor changed')
-  const stagingMarket = marketConfig.replace('config: {}', ['config:', ...marketOrigins].join('\n'))
-  writeFileSync(coreProfile, corePatch)
-  writeFileSync(marketProfile, marketPatch.replace(marketConfig, stagingMarket))
+  if (target === 'production') return '[]\n'
+  const market = Object.entries(originsByChannel.staging).map(([key, origin]) => `    ${key}: ${origin}`).join('\n')
+  return `- id: hanamesh-core\n  name: '@hanamesh/core'\n  config:\n${coreConfig.replace(/^        /gm, '    ')}- id: hanamesh-market\n  name: '@hanamesh/market'\n  config:\n${market}\n`
 }
 
 // Dry per-channel origin check (owner 11-30 test trim, addition C): fetch the exact Core and Market seed
@@ -231,48 +278,41 @@ function dryOrigins(cacheRoot) {
   const scratch = mkdtempSync(path.join(tmpdir(), 'hanamesh-dry-origins-'))
   try {
     const pristine = path.join(scratch, 'pristine')
-    for (const [name, version] of seeds.filter(([name]) => name === '@hanamesh/core' || name === '@hanamesh/market')) {
+    for (const [name, version] of [suite, ...seeds.filter(([name]) => name === '@hanamesh/core' || name === '@hanamesh/market')]) {
       const target = path.join(pristine, name)
       mkdirSync(target, { recursive: true })
       let tarball
       if (cacheRoot) {
         tarball = path.join(cacheRoot, `${name.slice(1).replace('/', '-')}-${version}.tgz`)
-      }
-      else {
+      } else {
         const packed = spawnSync('npm', ['pack', `${name}@${version}`, '--silent', '--pack-destination', scratch], { cwd: scratch, encoding: 'utf8', shell: process.platform === 'win32' })
         assert.equal(packed.status, 0, `npm pack ${name}@${version} failed: ${packed.stderr}`)
         tarball = path.join(scratch, packed.stdout.trim().split('\n').pop())
       }
       execFileSync('tar', ['-xzf', tarball, '-C', target, '--strip-components=1'])
-      assert.equal(JSON.parse(readFileSync(path.join(target, 'package.json'), 'utf8')).version, version, `${name} tarball differs from the approved seed`)
+      assert.equal(JSON.parse(readFileSync(path.join(target, 'package.json'), 'utf8')).version, version)
     }
-    const patches = { '@hanamesh/core': 'profile/cordis.patch.yml', '@hanamesh/market': 'cordis.patch.yml' }
+    const patch = readSuitePatch(pristine)
     const report = []
-    for (const target of ['staging', 'production']) {
-      const modules = path.join(scratch, target)
-      cpSync(pristine, modules, { recursive: true })
-      if (target === 'staging')
-        applyStagingOrigins(modules)
-      const other = originsByChannel[target === 'staging' ? 'production' : 'staging']
-      for (const [name, file] of Object.entries(patches)) {
-        const packageRoot = path.join(modules, name)
-        const patch = readFileSync(path.join(packageRoot, file), 'utf8')
-        const origins = verifyOrigins(name, packageRoot, patch, target)
-        for (const origin of Object.values(other))
-          assert(!patch.split('\n').filter(line => !/^[ \t]*#/.test(line)).join('\n').includes(origin), `${target} ${name} still carries ${origin}`)
-        report.push({ channel: target, name, origins })
-      }
+    for (const [name, file] of Object.entries({ '@hanamesh/core': 'profile/cordis.patch.yml', '@hanamesh/market': 'cordis.patch.yml' })) {
+      const dir = path.join(pristine, name)
+      verifyOrigins(name, dir, readFileSync(path.join(dir, file), 'utf8'), 'production')
+      for (const target of ['staging', 'production'])
+        report.push({ channel: target, name, origins: originsByChannel[target] })
     }
+    const staging = effectiveChannelPatch(patch, 'staging')
+    for (const origin of Object.values(originsByChannel.staging)) assert.equal(staging.split(origin).length - 1, 2)
+    for (const origin of Object.values(originsByChannel.production)) assert(!staging.includes(origin))
+    assert.equal(effectiveChannelPatch(patch, 'production'), '[]\n')
     process.stdout.write(`${JSON.stringify({ dryOrigins: 'PASS', report })}\n`)
-  }
-  finally {
+  } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
 }
 
 function assets() {
-  if (channel === 'staging')
-    applyStagingOrigins()
+  const modules = path.join(resources, 'node_modules')
+  writeFileSync(path.join(modules, channelPatch), effectiveChannelPatch(readSuitePatch(modules), channel))
   verifySeeds()
   brand()
 }
@@ -311,9 +351,13 @@ switch (command) {
     run(['--filter', 'dsh-desktop', 'build'])
     assets()
     const config = path.join(root, 'packaging/tauri.hanamesh.conf.json')
-    const channelConfig = channel === 'staging'
-      ? ['--config', JSON.stringify({ identifier: 'com.hanamesh.desktop.staging', productName: 'HanaMesh Staging' })]
-      : []
+    const channelConfig = []
+    if (channel === 'staging') {
+      const channelFile = path.join(desktop, 'src-tauri/target', 'hanamesh-staging.json')
+      mkdirSync(path.dirname(channelFile), { recursive: true })
+      writeFileSync(channelFile, JSON.stringify({ identifier: 'com.hanamesh.desktop.staging', productName: 'HanaMesh Staging' }))
+      channelConfig.push('--config', channelFile)
+    }
     const macConfig = []
     if (process.platform === 'darwin') {
       const macBundle = JSON.parse(readFileSync(path.join(desktop, 'src-tauri/tauri.macos-bundle.conf.json'), 'utf8'))
