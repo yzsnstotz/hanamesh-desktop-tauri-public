@@ -60,7 +60,7 @@ pub use disable::{disable, enable};
 pub use hmr::LocalHmrStatus;
 pub(crate) use hmr::sync_layer_at as local_plugin_hmr_sync_at;
 pub(crate) use hmr::{status as local_plugin_hmr_status, sync_layer as local_plugin_hmr_sync};
-pub(crate) use install::harness_prefer_bundled_pnpm_from;
+pub(crate) use install::{harness_prefer_bundled_pnpm_from, profile_store_base_dir_at};
 pub(crate) use install::local_spec_from_path;
 pub(crate) use install::packument;
 pub use install::{

@@ -28,10 +28,23 @@ export async function main(desktopHost = false) {
   const installAnchor = require.resolve('@deepseek-ai/dsh/package.json')
   const profile = loadProfileDirectory('dsh', join(resolveDshHome(), 'profiles', 'desktop'), installAnchor)
   reportSkippedBundles('dsh', profile)
+  // DSH strips ambient DSH_* variables from package operations. Explicitly
+  // forward the desktop's pnpm selection to its own plugin manager.
+  const pnpmEnv = {}
+  for (const key of ['DSH_NODE', 'DSH_PNPM', 'DSH_PNPM_BIN', 'DSH_PREFER_BUNDLED_PNPM',
+    'npm_config_store_dir', 'pnpm_config_store_dir']) {
+    const value = process.env[key]
+    if (value) pnpmEnv[key] = value
+  }
+  const bundled = pnpmEnv.DSH_PREFER_BUNDLED_PNPM === '1' && pnpmEnv.DSH_PNPM_BIN
+  const packageManager = bundled
+    ? { command: process.execPath, args: [bundled], env: { ...pnpmEnv, ELECTRON_RUN_AS_NODE: '1' } }
+    : { command: 'pnpm', env: pnpmEnv }
   return runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
+    packageManager,
     patchFiles,
     args: input,
   })

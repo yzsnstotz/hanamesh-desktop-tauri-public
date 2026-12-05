@@ -951,6 +951,17 @@ pub(super) async fn launch_prepared(
         }
     }
 
+    if pnpm_binary.is_file() {
+        envs.insert(
+            "DSH_PNPM_BIN".to_string(),
+            pnpm_binary.to_string_lossy().into_owned(),
+        );
+    }
+    if let Some(store) = crate::service::plugin::profile_store_base_dir_at(&profile_root) {
+        envs.insert("npm_config_store_dir".to_string(), store.clone());
+        envs.insert("pnpm_config_store_dir".to_string(), store);
+    }
+
     // 让市场子进程的 pnpm 与桌面端同一套受控策略（store 主版本感知、避免落到系统
     // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不
     // 触发下载；捆绑版未安装或与 store 不匹配时不注入（交由用户 pnpm）。探测被正常

@@ -6,8 +6,8 @@ const path = require('node:path')
 const { test } = require('node:test')
 const { pathToFileURL } = require('node:url')
 
-for (const desktopHost of [false, true]) {
-  test(`carrier preserves root Include ownership through an aliased ${desktopHost ? 'desktop profile' : 'CLI'} entry`, { timeout: 10000 }, (t) => {
+for (const [desktopHost, bundled] of [[false, false], [true, false], [true, true]]) {
+  test(`carrier preserves root Include ownership through an aliased ${desktopHost ? 'desktop profile' : 'CLI'} entry (bundled pnpm: ${bundled})`, { timeout: 10000 }, (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-carrier-'))
     t.after(() => fs.rmSync(root, { recursive: true, force: true }))
     const core = path.join(root, 'core')
@@ -40,7 +40,28 @@ for (const desktopHost of [false, true]) {
       import { realpathSync } from 'node:fs'
       import { pathToFileURL, fileURLToPath } from 'node:url'
       import { mount } from '@deepseek-ai/dsh-app-boot'
-      export async function runProfile() {
+      export async function runProfile(options) {
+        const manager = options.packageManager
+        if (${desktopHost}) {
+          const env = {
+            DSH_NODE: process.execPath,
+            DSH_PNPM: '/user/pnpm',
+            DSH_PNPM_BIN: '/desktop/pnpm.cjs',
+            npm_config_store_dir: '/profile/store',
+            pnpm_config_store_dir: '/profile/store',
+          }
+          if (${bundled}) {
+            assert.deepEqual(manager, {
+              command: process.execPath, args: ['/desktop/pnpm.cjs'],
+              env: { ...env, DSH_PREFER_BUNDLED_PNPM: '1', ELECTRON_RUN_AS_NODE: '1' },
+            })
+          } else {
+            assert.deepEqual(manager, { command: 'pnpm', env })
+          }
+        } else {
+          assert.equal(manager, undefined)
+        }
+
         const ctx = {}
         mount(ctx)
         const canonical = pathToFileURL(realpathSync.native(fileURLToPath(new URL('../dsh-app-boot/index.js', import.meta.url))))
@@ -54,7 +75,13 @@ for (const desktopHost of [false, true]) {
     const carrier = pathToFileURL(path.join(__dirname, 'carrier.mjs')).href
     const entry = path.join(alias, 'node_modules/@deepseek-ai/dsh/bin.js')
     const result = spawnSync(process.execPath, ['--preserve-symlinks', '--input-type=module', '--eval', `import(${JSON.stringify(carrier)}).then(m => m.main(${desktopHost}))`, entry, '--profile', 'desktop'], {
-      env: { ...process.env, HOME: root }, encoding: 'utf8', timeout: 8000,
+      env: {
+        ...process.env, HOME: root, DSH_NODE: process.execPath, DSH_PNPM: '/user/pnpm',
+        DSH_PNPM_BIN: '/desktop/pnpm.cjs', DSH_PREFER_BUNDLED_PNPM: bundled ? '1' : '',
+        npm_config_store_dir: '/profile/store', pnpm_config_store_dir: '/profile/store',
+        DSH_UNRELATED_TEST_VALUE: 'do-not-forward',
+      },
+      encoding: 'utf8', timeout: 8000,
     })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout, 'root Include retained')
