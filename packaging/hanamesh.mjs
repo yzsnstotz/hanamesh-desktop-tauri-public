@@ -38,6 +38,8 @@ function verify() {
     'packages/builtin-plugin-bundle/package.json',
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
+    'scripts/build-plugins.ts',
+    'scripts/build-plugins.test.mjs',
   ])
   const brandIcons = JSON.parse(readFileSync(path.join(root, 'packaging/brand-icons.json'), 'utf8'))
   for (const [file, sha256] of Object.entries(brandIcons)) {
@@ -65,7 +67,7 @@ function verify() {
   }
   assert(!current.plugins['built-in'].some(entry => entry.package === '@hanamesh/brand' || entry.id === '@hanamesh/brand'),
     'the desktop profile must activate the language pack separately from the Brand visual plugin')
-  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 1, corePolicy: 'upstream' })}\n`)
+  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 2, corePolicy: 'upstream' })}\n`)
 }
 
 function run(args, extra = {}) {

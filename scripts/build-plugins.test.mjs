@@ -216,3 +216,46 @@ it.each([
   expect(() => verifyRemoteNativeBindings(root)).toThrow(`PLUGIN_DEPLOY_NATIVE_MISSING:
   @tailwindcss/oxide-${omit}`)
 })
+
+function coreClientBundle(fromPoints = '', afterLoader = '') {
+  return [
+    'window.__ModuleLoader__.load({id: "@hanamesh/core", factory: function(hostRequire) {',
+    '  const modules = {',
+    '    "./index.js": function(module, exports, require) { module.exports = require("./points-view.js"); },',
+    '    "./points-view.js": function(module, exports, require) {' + fromPoints + '},',
+    '  }, loaded = new Map();',
+    '  function require(id) {',
+    '    if (!Object.hasOwn(modules, id)) return hostRequire(id);',
+    '    if (loaded.has(id)) return loaded.get(id).exports;',
+    '    const module = { exports: {} };',
+    '    loaded.set(id, module);',
+    '    modules[id](module, module.exports, require);',
+    '    return module.exports;',
+    '  }',
+    '  return require("./index.js");',
+    '}});',
+    afterLoader,
+  ].join('\n')
+}
+
+it('keeps the released Core client module table self-contained without physical copies of its keys', () => {
+  const source = coreClientBundle('module.exports = 42;')
+  const { root, dir, names } = fixture('@hanamesh/core', source, 'lib/client.js')
+  expect(() => pruneDeployment(root, names)).not.toThrow()
+  expect(readFileSync(join(dir, 'lib/client.js'), 'utf8')).toBe(source)
+  expect(existsSync(join(dir, 'lib/index.js'))).toBe(false)
+  expect(existsSync(join(dir, 'lib/points-view.js'))).toBe(false)
+})
+
+it.each([
+  ['unregistered require', 'require("./missing.js");', '', './missing.js'],
+  ['dynamic import of an internal key', 'import("./points-view.js");', '', './points-view.js'],
+  ['same key outside the loader', '', 'require("./points-view.js");', './points-view.js'],
+  ['same key with a shadowed require', '{ const require = otherLoader; require("./points-view.js"); }', '', './points-view.js'],
+])('rejects a missing Core client file reached by %s', (_, fromPoints, afterLoader, expected) => {
+  const source = coreClientBundle(fromPoints, afterLoader)
+  const { root, names } = fixture('@hanamesh/core', source, 'lib/client.js')
+  expect(() => pruneDeployment(root, names)).toThrow(
+    'PLUGIN_DEPLOY_RELATIVE_MISSING:\n  ' + join('@hanamesh/core', 'lib', 'client.js') + ' -> ' + expected,
+  )
+})

@@ -203,13 +203,60 @@ export function relativeSpecifiers(source: string): string[] {
   return moduleSpecifiers(source).filter(specifier => specifier.startsWith('.'))
 }
 
-function moduleSpecifiers(source: string, optionalRequire?: string): string[] {
+function coreClientModules(file: ts.SourceFile): { keys: Set<string>, scopes: Set<ts.Node> } | undefined {
+  const registration = file.statements.find(ts.isExpressionStatement)?.expression
+  if (!registration || !ts.isCallExpression(registration)
+    || registration.expression.getText(file) !== 'window.__ModuleLoader__.load')
+    return undefined
+  const options = registration.arguments[0]
+  if (!options || !ts.isObjectLiteralExpression(options))
+    return undefined
+  const properties = options.properties.filter(ts.isPropertyAssignment)
+  const id = properties.find(property => property.name.getText(file) === 'id')?.initializer
+  const factory = properties.find(property => property.name.getText(file) === 'factory')?.initializer
+  if (!id || !ts.isStringLiteral(id) || id.text !== '@hanamesh/core'
+    || !factory || !ts.isFunctionExpression(factory)
+    || factory.parameters.map(parameter => parameter.name.getText(file)).join(',') !== 'hostRequire')
+    return undefined
+
+  const declarations = factory.body.statements.filter(ts.isVariableStatement)
+    .flatMap(statement => [...statement.declarationList.declarations])
+  const table = declarations.find(declaration => declaration.name.getText(file) === 'modules')?.initializer
+  const resolver = factory.body.statements.filter(ts.isFunctionDeclaration)
+    .find(declaration => declaration.name?.text === 'require')
+  const resolverStatements = resolver?.body?.statements.map(statement => statement.getText(file).replaceAll(/\s/g, ''))
+  if (!table || !ts.isObjectLiteralExpression(table)
+    || resolver?.parameters.map(parameter => parameter.name.getText(file)).join(',') !== 'id'
+    || resolverStatements?.[0] !== 'if(!Object.hasOwn(modules,id))returnhostRequire(id);'
+    || !resolverStatements.includes('modules[id](module,module.exports,require);'))
+    return undefined
+
+  const keys = new Set<string>()
+  const scopes = new Set<ts.Node>([factory.body])
+  for (const entry of table.properties) {
+    if (!ts.isPropertyAssignment(entry) || !ts.isStringLiteral(entry.name)
+      || !ts.isFunctionExpression(entry.initializer)
+      || entry.initializer.parameters.map(parameter => parameter.name.getText(file)).join(',') !== 'module,exports,require'
+      || keys.has(entry.name.text))
+      return undefined
+    keys.add(entry.name.text)
+    scopes.add(entry.initializer.body)
+  }
+  return { keys, scopes }
+}
+
+function moduleSpecifiers(source: string, optionalRequire?: string, coreClient = false): string[] {
   const specifiers: string[] = []
   const file = ts.createSourceFile('runtime.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
-  ts.forEachChild(file, visit)
+  const bundled = coreClient ? coreClientModules(file) : undefined
+  ts.forEachChild(file, node => visit(node, false))
   return specifiers
 
-  function visit(node: ts.Node): void {
+  function visit(node: ts.Node, localRequire: boolean): void {
+    if (ts.isFunctionLike(node) || ts.isBlock(node))
+      localRequire = false
+    if (bundled?.scopes.has(node))
+      localRequire = true
     let target: ts.Node | undefined
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       target = node.moduleSpecifier
@@ -221,12 +268,13 @@ function moduleSpecifiers(source: string, optionalRequire?: string): string[] {
       target = node.arguments[0]
     }
     if (target && ts.isStringLiteralLike(target)) {
-      if (target.text === optionalRequire && ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+        && (target.text === optionalRequire || (localRequire && bundled?.keys.has(target.text)))) {
         return
       }
       specifiers.push(target.text)
     }
-    ts.forEachChild(node, visit)
+    ts.forEachChild(node, child => visit(child, localRequire))
   }
 }
 
@@ -573,10 +621,12 @@ function verifyRelativeSpecifiers(root: string): number {
       if (!RUNTIME_FILE_PATTERN.test(file)) {
         continue
       }
-      const optionalRequire = index.manifests.get(dir)?.name === '@tailwindcss/oxide' && file === join(dir, 'index.js')
+      const packageName = index.manifests.get(dir)?.name
+      const optionalRequire = packageName === '@tailwindcss/oxide' && file === join(dir, 'index.js')
         ? './tailwindcss-oxide.wasi.cjs'
         : undefined
-      for (const specifier of moduleSpecifiers(readFileSync(file, 'utf8'), optionalRequire)) {
+      const coreClient = packageName === '@hanamesh/core' && file === join(dir, 'lib', 'client.js')
+      for (const specifier of moduleSpecifiers(readFileSync(file, 'utf8'), optionalRequire, coreClient)) {
         if (specifier === 'dsh-h3/genapi' || specifier.startsWith('dsh-h3/genapi/')) {
           throw new Error(`PLUGIN_DEPLOY_BUILD_TOOL_REQUIRED: ${relative(root, file)} -> ${specifier}`)
         }
