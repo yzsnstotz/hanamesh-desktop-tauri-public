@@ -124,14 +124,14 @@
       {
         "id": "@hanamesh/core",
         "package": "@hanamesh/core",
-        "spec": "@hanamesh/core@0.4.0",
+        "spec": "@hanamesh/core@0.5.0",
         "name": "HanaMesh Core",
         "repo": "https://github.com/yzsnstotz/hanamesh-core"
       },
       {
         "id": "@hanamesh/usage",
         "package": "@hanamesh/usage",
-        "spec": "@hanamesh/usage@0.4.1",
+        "spec": "@hanamesh/usage@0.5.0",
         "name": "HanaMesh Usage",
         "repo": "https://github.com/yzsnstotz/hanamesh-usage"
       },
@@ -145,7 +145,7 @@
       {
         "id": "@hanamesh/market",
         "package": "@hanamesh/market",
-        "spec": "@hanamesh/market@0.3.2",
+        "spec": "@hanamesh/market@0.4.0",
         "name": "HanaMesh Market",
         "repo": "https://github.com/yzsnstotz/hanamesh-core"
       },

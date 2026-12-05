@@ -60,17 +60,17 @@ catalogs:
       specifier: 0.2.0
       version: 0.2.0
     '@hanamesh/core':
+      specifier: 0.5.0
+      version: 0.5.0
+    '@hanamesh/market':
       specifier: 0.4.0
       version: 0.4.0
-    '@hanamesh/market':
-      specifier: 0.3.2
-      version: 0.3.2
     '@hanamesh/theme':
       specifier: 0.2.1
       version: 0.2.1
     '@hanamesh/usage':
-      specifier: 0.4.1
-      version: 0.4.1
+      specifier: 0.5.0
+      version: 0.5.0
     '@modelcontextprotocol/client':
       specifier: 2.2.0
       version: 2.2.0
@@ -1052,16 +1052,16 @@ importers:
         version: 0.2.0(@deepseek-ai/dsh-client-locale@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
       '@hanamesh/core':
         specifier: 'catalog:'
-        version: 0.4.0(6af667e9a052ca2bc7a1c6404ff083c0)
+        version: 0.5.0(6af667e9a052ca2bc7a1c6404ff083c0)
       '@hanamesh/market':
         specifier: 'catalog:'
-        version: 0.3.2(783777a101756f484a4fc66fb90e4f37)
+        version: 0.4.0(783777a101756f484a4fc66fb90e4f37)
       '@hanamesh/theme':
         specifier: 'catalog:'
         version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-client-ui-theme@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
       '@hanamesh/usage':
         specifier: 'catalog:'
-        version: 0.4.1(0a5ac028df302128b9a21e29ed9247d3)
+        version: 0.5.0(0a5ac028df302128b9a21e29ed9247d3)
       dsh-taiwind:
         specifier: 'catalog:'
         version: 0.3.6
@@ -3375,8 +3375,8 @@ packages:
   '@hairy/utils@1.52.0':
     resolution: {integrity: sha512-KF3rVUeYGdjjQ0VBYwhH7BplmUXE4kgq6UpMecYHxL2ujP230iC0nKjA+SiBv25ycpmdCyVRcsYZdRbn+lZ6Gg==}
 
-  '@hanamesh/api-contracts@0.34.0':
-    resolution: {integrity: sha512-+ia/+8jUNpMcFJuC0NnAi+6NBppHlyCr6LM/ARLSe//WFIj4plAbOCzrr235XsTt6fbWaVakvAjwYSDNXrYqJQ==}
+  '@hanamesh/api-contracts@0.37.0':
+    resolution: {integrity: sha512-dUrtglOnsUamkwS7Gp8riJ3TDQKOdl+1qz9WHGgaBMavC/O/F0M8OQkOqLNrNLwV/9ygo3Tc/Zbo/HmWRobj7Q==}
     engines: {node: '>=20'}
     peerDependencies:
       viem: ^2.56.9
@@ -3390,8 +3390,8 @@ packages:
     peerDependencies:
       '@deepseek-ai/dsh-client-locale': '>=0.2.0-rc.2 <0.3.0-0 || >=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0'
 
-  '@hanamesh/core@0.4.0':
-    resolution: {integrity: sha512-5+PmlSnvT3AeShedcfxyMrLa49WVUojLkdVaK4KhAa4QAN+wlzLch1MEZctWVHt2QxAfNkIZ5xLaUAkrs3IZDg==}
+  '@hanamesh/core@0.5.0':
+    resolution: {integrity: sha512-2uEFZDMYY3g1Dl1bupBJh6gc5bQKRMRUKlc48PEP1vf5hwUBSa47ZWrzDIa9q6zouajD+wZZmI+udYgMdBAvrg==}
     engines: {node: '>=24.13.1 <25'}
     hasBin: true
     peerDependencies:
@@ -3408,8 +3408,8 @@ packages:
       react: ^18.3.1
       zod: ^4.4.3
 
-  '@hanamesh/market@0.3.2':
-    resolution: {integrity: sha512-d7kYjtcPkiApF1DmR6p57XKQOlx9l9pquXWI/6KWgJddDVDVoDgbRwBB4wlo9EgBADNycb082ZPZ0axCrvixlg==}
+  '@hanamesh/market@0.4.0':
+    resolution: {integrity: sha512-DEWay7tsSOjXGi8Oj+lgC5/RhjTNooxKBZ9Tq9IPB8P56CmqHQLPgVJKhSIt1lEuEBYvSIDpHSRWy3K3tloO6Q==}
     engines: {dsh: '>=0.2.2-rc.1 <0.3.0-0', node: '>=24.13.1 <25'}
     peerDependencies:
       '@deepseek-ai/cordis': '>=4.1.0 <4.2.0-0'
@@ -3431,8 +3431,8 @@ packages:
       '@deepseek-ai/cordis': '>=4.1.0 <4.2.0-0'
       '@deepseek-ai/dsh-client-ui-theme': '>=0.2.2-rc.1 <0.3.0-0'
 
-  '@hanamesh/usage@0.4.1':
-    resolution: {integrity: sha512-YFRH6uo+iWZZYYo9kj3VAb/c0ae6Ww6dMoGb66LQmCZYQKlySiCuXB1nLoMenMhZ30bc29ZRK0KxT00e+2jbGQ==}
+  '@hanamesh/usage@0.5.0':
+    resolution: {integrity: sha512-KtDJKAosqZ1S/Ye3ue5H7IjF1CFtCLE73OHxGYZS00lDv17MobAXqyCqmm5F3c9Kol4QJPY1sPo5N+9T+4TWuQ==}
     engines: {node: '>=24.13.1 <25'}
     peerDependencies:
       '@deepseek-ai/cordis': '>=4.0.4 <4.2.0-0 || >=4.0.5-alpha.1 <4.2.0-0'
@@ -12012,13 +12012,13 @@ snapshots:
       bignumber.js: 9.3.1
       p-pipe: 4.0.0
 
-  '@hanamesh/api-contracts@0.34.0': {}
+  '@hanamesh/api-contracts@0.37.0': {}
 
   '@hanamesh/brand-locales@0.2.0(@deepseek-ai/dsh-client-locale@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))':
     dependencies:
       '@deepseek-ai/dsh-client-locale': 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)
 
-  '@hanamesh/core@0.4.0(6af667e9a052ca2bc7a1c6404ff083c0)':
+  '@hanamesh/core@0.5.0(6af667e9a052ca2bc7a1c6404ff083c0)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-app-boot': 0.2.2-rc.5(@deepseek-ai/cordis-plugin-group@1.1.0(@deepseek-ai/cordis-plugin-loader@1.1.0)(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-home-paths@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-launch-environment@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
@@ -12035,7 +12035,7 @@ snapshots:
       tar: 7.5.22
       zod: 4.6.7
 
-  '@hanamesh/market@0.3.2(783777a101756f484a4fc66fb90e4f37)':
+  '@hanamesh/market@0.4.0(783777a101756f484a4fc66fb90e4f37)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-app-boot': 0.2.2-rc.5(@deepseek-ai/cordis-plugin-group@1.1.0(@deepseek-ai/cordis-plugin-loader@1.1.0)(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-home-paths@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-launch-environment@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
@@ -12047,7 +12047,7 @@ snapshots:
       '@deepseek-ai/dsh-plugin-manager': 0.2.2-rc.5(95e7ca82b5ab8e5c50721502bf92d166)
       '@deepseek-ai/dsh-storage-domain': 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-storage@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
       '@deepseek-ai/schemastery': 3.19.0
-      '@hanamesh/api-contracts': 0.34.0
+      '@hanamesh/api-contracts': 0.37.0
       ajv: 8.20.0
       react: 19.3.1
       semver: 7.8.5
@@ -12060,7 +12060,7 @@ snapshots:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-client-ui-theme': 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)
 
-  '@hanamesh/usage@0.4.1(0a5ac028df302128b9a21e29ed9247d3)':
+  '@hanamesh/usage@0.5.0(0a5ac028df302128b9a21e29ed9247d3)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-agent': 0.2.2-rc.2(f47dad52125409688a1be5d1e9f1f24a)

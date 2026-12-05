@@ -13,9 +13,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const desktop = path.join(root, 'apps/desktop')
 const resources = path.join(desktop, 'src-tauri/resources')
 const seeds = [
-  ['@hanamesh/core', '0.4.0', 'HanaMesh Core', 'hanamesh-core'],
-  ['@hanamesh/market', '0.3.2', 'HanaMesh Market', 'hanamesh-core'],
-  ['@hanamesh/usage', '0.4.1', 'HanaMesh Usage', 'hanamesh-usage'],
+  ['@hanamesh/core', '0.5.0', 'HanaMesh Core', 'hanamesh-core'],
+  ['@hanamesh/market', '0.4.0', 'HanaMesh Market', 'hanamesh-core'],
+  ['@hanamesh/usage', '0.5.0', 'HanaMesh Usage', 'hanamesh-usage'],
   ['@hanamesh/theme', '0.2.1', 'HanaMesh Theme', 'hanamesh-core'],
 ]
 const localePack = ['@hanamesh/brand-locales', '0.2.0', 'HanaMesh Desktop Languages', 'hanamesh-brand']
