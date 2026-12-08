@@ -134,7 +134,7 @@
       {
         "id": "@hanamesh/hanamesh",
         "package": "@hanamesh/hanamesh",
-        "spec": "@hanamesh/hanamesh@0.2.1",
+        "spec": "@hanamesh/hanamesh@0.2.2",
         "name": "HanaMesh",
         "repo": "https://github.com/yzsnstotz/hanamesh-core"
       },
