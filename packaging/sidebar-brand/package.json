@@ -1,6 +1,6 @@
 {
   "name": "@hanamesh/desktop-sidebar-brand",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "HanaMesh Desktop sidebar artwork",
   "type": "module",

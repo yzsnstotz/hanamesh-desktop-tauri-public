@@ -131,7 +131,7 @@
       {
         "id": "@hanamesh/desktop-sidebar-brand",
         "package": "@hanamesh/desktop-sidebar-brand",
-        "spec": "@hanamesh/desktop-sidebar-brand@0.0.0",
+        "spec": "@hanamesh/desktop-sidebar-brand@0.1.0",
         "name": "HanaMesh Desktop Sidebar Brand",
         "repo": "https://github.com/yzsnstotz/hanamesh-desktop-tauri"
       }
