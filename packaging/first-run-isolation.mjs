@@ -8,10 +8,10 @@ import { createServer } from 'node:net'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const usage = 'node packaging/first-run-isolation.mjs <installed .app> <empty work dir> <download cache dir> [--deny-network]'
+const usage = 'node packaging/first-run-isolation.mjs <installed .app> <empty work dir> <download cache dir> [--loopback-origins]'
 const [appArg, workArg, cacheArg] = process.argv.slice(2, 5)
 assert(appArg && workArg && cacheArg, usage)
-const denyNetwork = process.argv.includes('--deny-network')
+const loopbackOrigins = process.argv.includes('--loopback-origins')
 const root = path.resolve(import.meta.dirname, '..')
 const { chromium } = createRequire(path.join(root, 'package.json'))('playwright')
 const app = path.resolve(appArg)
@@ -56,7 +56,15 @@ const treeDigest = dir => {
 }
 const upstreamBefore = treeDigest(upstreamHome)
 const report = (stage, extra = {}) => appendFile(path.join(work, 'first-run.jsonl'), `${JSON.stringify({ stage, at: new Date().toISOString(), ...extra })}\n`)
-await report('seeded-upstream-profile', { identifier, upstreamBefore, denyNetwork, builtIn })
+if (loopbackOrigins) {
+  await mkdir(expectedHome)
+  const dead = 'http://127.0.0.1:9'
+  await writeFile(path.join(expectedHome, 'cordis.patch.yml'), [
+    '- id: hanamesh-core', "  name: '@hanamesh/core'", '  config:', `    serverOrigin: ${dead}`, `    websiteOrigin: ${dead}`, '    allowSystemBrowser: true',
+    '- id: hanamesh-market', "  name: '@hanamesh/market'", '  config:', `    serverOrigin: ${dead}`, `    websiteOrigin: ${dead}`, '',
+  ].join('\n'))
+}
+await report('seeded-upstream-profile', { identifier, upstreamBefore, loopbackOrigins, builtIn })
 
 const listener = createServer()
 await new Promise((resolve, reject) => { listener.on('error', reject); listener.listen(0, '127.0.0.1', resolve) })
@@ -72,11 +80,9 @@ const env = {
   DSH_DOWNLOAD_CACHE_DIR: path.resolve(cacheArg),
   TAURI_RUNTIME_ELECTRON_ARGS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} --headless --disable-gpu`,
 }
-const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))'
-const [command, args] = denyNetwork ? ['/usr/bin/sandbox-exec', ['-p', sandbox, exe]] : [exe, []]
 const out = openSync(path.join(work, 'app.stdout'), 'wx')
 const err = openSync(path.join(work, 'app.stderr'), 'wx')
-const child = spawn(command, args, { env, detached: true, stdio: ['ignore', out, err] })
+const child = spawn(exe, [], { env, detached: true, stdio: ['ignore', out, err] })
 closeSync(out)
 closeSync(err)
 let spawnError
@@ -128,6 +134,10 @@ try {
     assert(existsSync(path.join(expectedHome, 'profiles', 'desktop', 'node_modules', id, 'package.json')), `${id} missing from the HanaMesh profile`)
   }
   assert.deepEqual(pluginErrors(), {}, 'built-in plugin installation recorded errors')
+  if (loopbackOrigins) {
+    const core = await page.evaluate(async () => (await fetch('/api/hanamesh/core/state', { credentials: 'same-origin', redirect: 'error' })).json())
+    assert.equal(core.serverOrigin, 'http://127.0.0.1:9', 'Core must use the loopback origin, never the channel server')
+  }
   const upstreamAfter = treeDigest(upstreamHome)
   assert.equal(upstreamAfter, upstreamBefore, 'the upstream DSH home was modified')
   await report('passed', { dataDir: runtime.data_dir, appVersion: runtime.app_version, builtIn, upstreamAfter })
@@ -141,5 +151,10 @@ try {
   } finally {
     if (child.pid && child.exitCode === null && !child.signalCode)
       try { process.kill(-child.pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error }
+    await delay(3_000)
+    const strays = execFileSync('/bin/ps', ['-axo', 'pid=,comm='], { encoding: 'utf8' }).split('\n')
+      .map(line => line.trim().match(/^(\d+)\s+(.*)$/)).filter(match => match && match[2].startsWith(`${app}/`)).map(match => Number(match[1]))
+    for (const pid of strays) try { process.kill(pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error }
+    await report('shutdown', { strayProcessesStopped: strays.length })
   }
 }
