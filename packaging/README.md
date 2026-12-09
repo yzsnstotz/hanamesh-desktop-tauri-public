@@ -1,6 +1,6 @@
 # HanaMesh packaging
 
-Desktop source is upstream DSH Tauri v0.33.0 (`0e94af32828ace6f7c0403b41986b91eb141229d`). Rust, renderer and built-in plugin implementations stay unchanged. DSH core selection and updates follow upstream; there is no added DSH version pin or runtime policy patch.
+Desktop source is upstream DSH Tauri v0.33.0 (`0e94af32828ace6f7c0403b41986b91eb141229d`). The renderer stays unchanged. Upstream source edits are exactly the owner-approved items of the HanaMesh client upstream-change list (hanamesh-docs-orch `ops/客户端上游改动清单.md`): U1 DSH home, U2 close keeps the Dock icon, C6 tray icon colour, C12 first-launch suite install, C13 channel origin patch layer and pnpm selection, C14 build-plugins Core module table, C15 DSH Market preset not recommended (`preset.rs`). `verify` prints every changed upstream implementation file as `implementationFiles`. DSH core selection and updates follow upstream; there is no added DSH version pin or runtime policy patch.
 
 Use Node 24.13.1 and the repository pnpm 11.7.0. Prepare the standard built-in seed and then install the checked-in lock:
 

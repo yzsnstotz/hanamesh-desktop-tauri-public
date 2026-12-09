@@ -102,7 +102,8 @@ function verify() {
   verifySidebarBrandManifest(current)
   assert(!current.plugins['built-in'].some(entry => entry.package === '@hanamesh/brand' || entry.id === '@hanamesh/brand'),
     'the desktop profile must activate the language pack separately from the Brand visual plugin')
-  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 2, corePolicy: 'upstream' })}\n`)
+  const implementationFiles = files.filter(file => !file.startsWith('packaging/') && /\.(?:rs|ts|tsx|mjs|cjs|js)$/.test(file))
+  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: implementationFiles.length, implementationFiles, corePolicy: 'upstream' })}\n`)
 }
 
 function run(args, extra = {}) {
