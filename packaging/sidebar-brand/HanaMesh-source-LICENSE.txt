@@ -1,0 +1,9 @@
+HanaMesh rainbow mark — first-party artwork
+
+The artwork is owned by HanaMesh. The shape and colors come from the
+.home-brand i rule in web/src/pages/home-redesign.css at v0.2.0-rc.261.
+WCD1 exported the approved SVG and platform-sized derivatives on 2026-12-04.
+The public brand manifest records the SVG SHA-256 and byte count.
+
+The original source and license records for third-party channel marks are
+listed separately in SOURCES.md.

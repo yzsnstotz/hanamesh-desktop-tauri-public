@@ -1,0 +1,24 @@
+{
+  "name": "@hanamesh/desktop-sidebar-brand",
+  "version": "0.0.0",
+  "private": true,
+  "description": "HanaMesh Desktop sidebar artwork",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ],
+      "platform": "web"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -7,6 +7,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { stripJsonc } from '../scripts/bundle-metadata.mjs'
+import { deploySidebarBrand, sidebarBrandEntry, verifySidebarBrandFiles, verifySidebarBrandManifest } from './sidebar-brand.mjs'
 import { writeWindowsInstallerConfig } from './windows-installer.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -76,6 +77,7 @@ function verify() {
     assert(!current.plugins['built-in'].some(entry => entry.package === name || entry.id === name), `${name} remains in the seed manifest`)
   }
   verifyManifestSuite(current)
+  verifySidebarBrandManifest(current)
   assert(!current.plugins['built-in'].some(entry => entry.package === '@hanamesh/brand' || entry.id === '@hanamesh/brand'),
     'the desktop profile must activate the language pack separately from the Brand visual plugin')
   process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: 2, corePolicy: 'upstream' })}\n`)
@@ -188,6 +190,8 @@ function verifySeeds(resourceRoot = resources) {
   }
   inspect(modules)
   verifyManifestSuite(manifest)
+  verifySidebarBrandManifest(manifest)
+  verifySidebarBrandFiles(modules)
   const [suiteName, suiteVersion] = suite
   const aggregate = packages.filter(entry => entry.name === suiteName)
   assert.deepEqual(aggregate.map(({version}) => version), [suiteVersion])
@@ -246,7 +250,7 @@ function verifySeeds(resourceRoot = resources) {
     }
   }
   packages.sort((a, b) => a.path.localeCompare(b.path, 'en'))
-  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), suite: { name: suiteName, version: suiteVersion }, seeds: deployedPackages, localePack: deployedLocalePack, appHostPresent: false })}\n`)
+  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), suite: { name: suiteName, version: suiteVersion }, seeds: deployedPackages, localePack: deployedLocalePack, sidebarBrand: sidebarBrandEntry.spec, appHostPresent: false })}\n`)
 }
 
 function readSuitePatch(modules) {
@@ -315,6 +319,7 @@ function dryOrigins(cacheRoot) {
 
 function assets() {
   const modules = path.join(resources, 'node_modules')
+  deploySidebarBrand(modules)
   writeFileSync(path.join(modules, channelPatch), effectiveChannelPatch(readSuitePatch(modules), channel))
   verifySeeds()
   brand()
