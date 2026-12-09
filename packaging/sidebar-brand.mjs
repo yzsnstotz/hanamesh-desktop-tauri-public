@@ -51,7 +51,7 @@ function sidebarBrandFiles() {
     'package.json': metadata,
     'index.js': 'export function apply() {}\n',
     'client.js': client,
-    'cordis.patch.yml': `- insert:\n    - id: ${name}\n      name: '${name}'\n`,
+    'cordis.patch.yml': `- insert:\n    - id: hanamesh-desktop-sidebar-brand\n      name: '${name}'\n`,
     'HanaMesh-source-LICENSE.txt': readFileSync(new URL('HanaMesh-source-LICENSE.txt', source)),
   }
 }
