@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { appendFile, mkdir, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { createServer } from 'node:net'
+import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const usage = 'node packaging/first-run-isolation.mjs <installed .app> <empty work dir> <download cache dir> [--deny-network]'
+const [appArg, workArg, cacheArg] = process.argv.slice(2, 5)
+assert(appArg && workArg && cacheArg, usage)
+const denyNetwork = process.argv.includes('--deny-network')
+const root = path.resolve(import.meta.dirname, '..')
+const { chromium } = createRequire(path.join(root, 'package.json'))('playwright')
+const app = path.resolve(appArg)
+const work = path.resolve(workArg)
+const plist = path.join(app, 'Contents', 'Info.plist')
+const readPlist = key => execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, plist], { encoding: 'utf8' }).trim()
+const identifier = readPlist('CFBundleIdentifier')
+const exe = path.join(app, 'Contents', 'MacOS', readPlist('CFBundleExecutable'))
+const home = path.join(work, 'h')
+const upstreamHome = path.join(home, '.dsh')
+const upstreamProfile = path.join(upstreamHome, 'profiles', 'desktop')
+const expectedHome = path.join(home, `.${identifier}`)
+const manifest = JSON.parse(readFileSync(path.join(app, 'Contents', 'Resources', 'resources', 'manifest.jsonc'), 'utf8')
+  .replace(/^\s*\/\/.*$/gm, ''))
+const builtIn = manifest.plugins['built-in'].map(entry => entry.package ?? entry.id)
+assert(builtIn.length > 0)
+
+await mkdir(work)
+await mkdir(upstreamProfile, { recursive: true })
+await writeFile(path.join(upstreamProfile, 'package.json'), `${JSON.stringify({
+  name: 'dsh-profile-desktop',
+  private: true,
+  dependencies: {
+    '@deepseek-ai/dsh-base': '^0.2.2',
+    '@oh-story/dsh': 'git+https://github.com/worldwonderer/oh-story-dsh.git#27e9c8668ad349f49959a0207c0e3b4398ff159a&path:packages/dsh-plugin',
+  },
+  dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@oh-story/dsh'] } },
+}, null, 2)}\n`)
+const treeDigest = dir => {
+  const hash = createHash('sha256')
+  const walk = current => {
+    for (const name of readdirSync(current).sort()) {
+      const file = path.join(current, name)
+      const stat = statSync(file)
+      hash.update(`${path.relative(dir, file)}\0${stat.mode}\0`)
+      if (stat.isDirectory()) walk(file)
+      else hash.update(readFileSync(file))
+    }
+  }
+  walk(dir)
+  return hash.digest('hex')
+}
+const upstreamBefore = treeDigest(upstreamHome)
+const report = (stage, extra = {}) => appendFile(path.join(work, 'first-run.jsonl'), `${JSON.stringify({ stage, at: new Date().toISOString(), ...extra })}\n`)
+await report('seeded-upstream-profile', { identifier, upstreamBefore, denyNetwork, builtIn })
+
+const listener = createServer()
+await new Promise((resolve, reject) => { listener.on('error', reject); listener.listen(0, '127.0.0.1', resolve) })
+const { port } = listener.address()
+await new Promise(resolve => listener.close(resolve))
+const env = {
+  HOME: home,
+  USER: process.env.USER,
+  LOGNAME: process.env.LOGNAME,
+  LANG: 'zh_CN.UTF-8',
+  PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+  TMPDIR: process.env.TMPDIR,
+  DSH_DOWNLOAD_CACHE_DIR: path.resolve(cacheArg),
+  TAURI_RUNTIME_ELECTRON_ARGS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} --headless --disable-gpu`,
+}
+const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))'
+const [command, args] = denyNetwork ? ['/usr/bin/sandbox-exec', ['-p', sandbox, exe]] : [exe, []]
+const out = openSync(path.join(work, 'app.stdout'), 'wx')
+const err = openSync(path.join(work, 'app.stderr'), 'wx')
+const child = spawn(command, args, { env, detached: true, stdio: ['ignore', out, err] })
+closeSync(out)
+closeSync(err)
+let spawnError
+child.on('error', error => { spawnError = error })
+const alive = () => {
+  if (spawnError) throw spawnError
+  if (child.exitCode !== null || child.signalCode) throw new Error(`desktop exited: ${child.exitCode ?? child.signalCode}`)
+}
+const pluginErrors = () => {
+  const file = path.join(home, 'Library', 'Application Support', identifier, 'plugin-errors.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+}
+let browser
+let page
+const invoke = (name, argument) => page.evaluate(({ name, argument }) => window.__TAURI_INTERNALS__.invoke(name, argument), { name, argument })
+try {
+  await report('launched', { pid: child.pid })
+  const deadline = Date.now() + 900_000
+  let runtime
+  while (!runtime && Date.now() < deadline) {
+    alive()
+    assert.deepEqual(pluginErrors(), {}, 'built-in plugin installation recorded errors')
+    if (!browser) {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1_000) }).catch(() => null)
+      if (response?.ok && (await response.json()).some(target => target.type === 'page'))
+        browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 10_000 })
+    }
+    if (browser && !page) {
+      for (const candidate of browser.contexts()[0].pages()) {
+        const label = await candidate.evaluate(() => window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label).catch(() => null)
+        if (label === 'main') page = candidate
+      }
+    }
+    if (page) {
+      const skip = page.locator('[data-testid="dsh-setup-preinstall-skip"]').first()
+      if (await skip.isVisible().catch(() => false)) await skip.click({ timeout: 2_000 })
+      const health = await invoke('proxy_health_check').catch(() => null)
+      if (health?.status?.startsWith('healthy')) runtime = await invoke('get_runtime_info').catch(() => null)
+    }
+    if (!runtime) await delay(1_000)
+  }
+  assert(runtime, 'desktop never reached a healthy Harness')
+  assert.equal(path.normalize(runtime.data_dir), expectedHome, 'desktop must use its own DSH home')
+  const installed = await invoke('get_dsh_plugins')
+  const rows = Object.fromEntries(installed.map(row => [row.id, row]))
+  for (const id of builtIn) {
+    assert(rows[id], `${id} is not installed`)
+    assert(!rows[id].error, `${id}: ${rows[id].error}`)
+    assert(existsSync(path.join(expectedHome, 'profiles', 'desktop', 'node_modules', id, 'package.json')), `${id} missing from the HanaMesh profile`)
+  }
+  assert.deepEqual(pluginErrors(), {}, 'built-in plugin installation recorded errors')
+  const upstreamAfter = treeDigest(upstreamHome)
+  assert.equal(upstreamAfter, upstreamBefore, 'the upstream DSH home was modified')
+  await report('passed', { dataDir: runtime.data_dir, appVersion: runtime.app_version, builtIn, upstreamAfter })
+} catch (error) {
+  await report('failed', { message: error.message })
+  throw error
+} finally {
+  try {
+    if (page && child.exitCode === null) await Promise.race([invoke('quit_app').catch(() => undefined), delay(3_000)])
+    if (browser) await browser.close()
+  } finally {
+    if (child.pid && child.exitCode === null && !child.signalCode)
+      try { process.kill(-child.pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error }
+  }
+}
