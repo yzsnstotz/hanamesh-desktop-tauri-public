@@ -63,10 +63,10 @@ function verify() {
   const originalTray = execFileSync('git', ['show', `${baseline}:${trayBuilder}`], { cwd: root, encoding: 'utf8' })
   assert.equal(originalTray.split('.icon_as_template(true)').length, 2, 'upstream tray template setting changed')
   const dockHide = '                    crate::desktop::activation::on_window_hidden(window, &close_action);\n'
-  assert.equal(originalTray.split(dockHide).length, 2, 'upstream macOS close handling changed')
+  assert.equal(originalTray.split(dockHide).length, 2, 'U2: upstream macOS close handling changed')
   assert.equal(readFileSync(path.join(root, trayBuilder), 'utf8').replaceAll('\r\n', '\n'),
     originalTray.replace('.icon_as_template(true)', '.icon_as_template(false)').replace(dockHide, ''),
-    'only the tray icon rendering mode and the macOS Dock hiding on close may change')
+    'tray icon rendering mode and U2 (keep the Dock icon on close) are the only changes')
   allowed.add(trayBuilder)
   const showWindow = 'apps/desktop/src-tauri/src/utils/mod.rs'
   const rearm = `        // set_regular_policy 无条件清掉了推迟标志，全屏恢复后需按需挂回，
@@ -75,17 +75,17 @@ function verify() {
         crate::desktop::activation::rearm_pending_accessory_if_fullscreen(&window);
 `
   const originalShow = execFileSync('git', ['show', `${baseline}:${showWindow}`], { cwd: root, encoding: 'utf8' })
-  assert.equal(originalShow.split(rearm).length, 2, 'upstream macOS window restore changed')
+  assert.equal(originalShow.split(rearm).length, 2, 'U2: upstream macOS window restore changed')
   assert.equal(readFileSync(path.join(root, showWindow), 'utf8').replaceAll('\r\n', '\n'), originalShow.replace(rearm, ''),
-    'only the macOS Dock hiding re-arm may be removed')
+    'U2: only the macOS Dock hiding re-arm may be removed')
   allowed.add(showWindow)
   const constants = 'apps/desktop/src-tauri/src/config/constants.rs'
   const homeName = 'pub const DSH_HOME_DIR_NAME: &str = ".dsh";'
   const originalConstants = execFileSync('git', ['show', `${baseline}:${constants}`], { cwd: root, encoding: 'utf8' })
-  assert.equal(originalConstants.split(homeName).length, 2, 'upstream DSH home constant changed')
+  assert.equal(originalConstants.split(homeName).length, 2, 'U1: upstream DSH home constant changed')
   assert.equal(readFileSync(path.join(root, constants), 'utf8').replaceAll('\r\n', '\n'),
     originalConstants.replace(homeName, 'pub const DSH_HOME_DIR_NAME: &str = concat!(".", env!("DSH_APP_IDENTIFIER"));'),
-    'only the default DSH home directory name may change')
+    'U1: only the default DSH home directory name may change')
   allowed.add(constants)
   const unexpected = files.filter(file => !file.startsWith('packaging/') && !allowed.has(file))
   assert.deepEqual(unexpected, [], 'changes exceed branding, seed and packaging scope')
