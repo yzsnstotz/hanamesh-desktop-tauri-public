@@ -43,10 +43,6 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         #[cfg(target_os = "macos")]
         crate::desktop::activation::set_regular_policy(app);
         show_window(&window);
-        // set_regular_policy 无条件清掉了推迟标志，全屏恢复后需按需挂回，
-        // 否则用户退出全屏时 Accessory 永不生效。
-        #[cfg(target_os = "macos")]
-        crate::desktop::activation::rearm_pending_accessory_if_fullscreen(&window);
     } else {
         log::warn!("[window] main window not found, skip show");
     }

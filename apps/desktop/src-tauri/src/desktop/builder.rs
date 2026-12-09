@@ -1669,7 +1669,6 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
                 api.prevent_close();
                 #[cfg(target_os = "macos")]
                 {
-                    crate::desktop::activation::on_window_hidden(window, &close_action);
                     if let Err(error) = window.app_handle().hide() {
                         crate::desktop::activation::set_regular_policy(window.app_handle());
                         log::error!("[activation] APP_HIDE_FAILED: {error}");

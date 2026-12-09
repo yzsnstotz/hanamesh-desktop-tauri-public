@@ -61,7 +61,7 @@ pub const DSH_DEV_PORT: u16 = 3081;
 
 /// 官方 Harness 用户数据目录名：release 构建的 `$DSH_HOME` 默认目录（`~/.dsh`，
 /// 与官方 node 安装保持一致）。
-pub const DSH_HOME_DIR_NAME: &str = ".dsh";
+pub const DSH_HOME_DIR_NAME: &str = concat!(".", env!("DSH_APP_IDENTIFIER"));
 /// 开发（debug）构建的用户数据目录名（`~/.dsh.dev`）：与生产数据目录隔离。
 /// 会话、档案、插件与主题等数据各自独立——`pnpm tauri dev` 与已安装桌面端
 /// 同时运行时互不干扰，也不会互相污染对方的会话数据。
