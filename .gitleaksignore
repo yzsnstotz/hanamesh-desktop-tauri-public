@@ -1,0 +1,68 @@
+# D · 回环 WebSocket 测试握手 nonce；本地核对 blob 56694f9d87a6
+33dbb1d413e00c7f4ed19e287d629c48392d7287:apps/desktop/src-tauri/src/config/proxy.rs:generic-api-key:901
+# D · 配对码生成时随机取样的字符表；同内容公开上游 blob 0ba84a54a777
+33dbb1d413e00c7f4ed19e287d629c48392d7287:packages/builtin-plugin-remote/src/host/utils/auth.ts:generic-api-key:15
+# D · 合成 ELF 测试的 requires 库与符号版本记录；本地核对 blob f589c01a809d
+33dbb1d413e00c7f4ed19e287d629c48392d7287:scripts/test_appimage_lib_closure.py:generic-api-key:281
+# B · 合成 ELF 测试的 requires 库与符号版本记录；上游同提交同路径 Git blob 53c436e7949c 一致
+7566fd8cf2f5e614384bd17c2e12296615497326:scripts/test_appimage_lib_closure.py:generic-api-key:261
+# B · 合成 ELF 测试的 requires 库与符号版本记录；上游同提交同路径 Git blob 856f62dd9b1c 一致
+3190d14d396f5991dae150666748844bb81c2844:scripts/test_appimage_lib_closure.py:generic-api-key:206
+# B · 配对码生成时随机取样的字符表；上游同提交同路径 Git blob 0ba84a54a777 一致
+f88a813fe355b0be00047a866f11717c0895bb22:packages/builtin-plugin-remote/src/host/utils/auth.ts:generic-api-key:15
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+f88a813fe355b0be00047a866f11717c0895bb22:packages/builtin-plugin-remote/src/host/utils/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+f88a813fe355b0be00047a866f11717c0895bb22:packages/builtin-plugin-remote/src/host/utils/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+3a2a2c5b14b08ad066b951b2ea4533a09e741c52:packages/builtin-plugin-remote/src/host/utils/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+3a2a2c5b14b08ad066b951b2ea4533a09e741c52:packages/builtin-plugin-remote/src/host/utils/fixtures/id_ed25519_enc:private-key:1
+# B · 配对码生成时随机取样的字符表；上游同提交同路径 Git blob 0ba84a54a777 一致
+3a2a2c5b14b08ad066b951b2ea4533a09e741c52:packages/builtin-plugin-remote/src/host/utils/auth.ts:generic-api-key:15
+# B · 回环 WebSocket 测试握手 nonce；上游同提交同路径 Git blob 71b047cbff86 一致
+ccc6fb7c151832398ed5632aad281debfb4be4b0:apps/desktop/src-tauri/src/config/proxy.rs:generic-api-key:451
+# B · 回环 WebSocket 测试握手 nonce；上游同提交同路径 Git blob 654ae5816e4e 一致
+9e742dd7aaed3526946db9fdb85ab3e6f6625440:src-tauri/src/config/proxy.rs:generic-api-key:478
+# B · 配对码生成时随机取样的字符表；上游同提交同路径 Git blob f3e09671f6b9 一致
+e0b8f25fab7b53a39b823774584f913b1d885c1e:packages/dsh-tauri-remote/src/host/utils/auth.ts:generic-api-key:24
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+13deabfdc8c202ab19b2666fa5dfad57dd7e5dee:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+13deabfdc8c202ab19b2666fa5dfad57dd7e5dee:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+604fe6f4d15512a6c560078e8303c384d90133fe:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+604fe6f4d15512a6c560078e8303c384d90133fe:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+32e1a45bb370c439cf287c7bedf2273e3591c8b3:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+32e1a45bb370c439cf287c7bedf2273e3591c8b3:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+148c9a6ceb25e96d7ea8a3bf983bbd0efd5a3021:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+148c9a6ceb25e96d7ea8a3bf983bbd0efd5a3021:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+ecbf71583da4486dc5f934832ad71a5514e82bbb:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+ecbf71583da4486dc5f934832ad71a5514e82bbb:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+760bb9fc8170dc121c66ff8d30b1dc671b8836f1:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+760bb9fc8170dc121c66ff8d30b1dc671b8836f1:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+2bfb9c605c42150e09a3cee2404db6a34c7e7a4c:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+2bfb9c605c42150e09a3cee2404db6a34c7e7a4c:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+66f995c08011c59e0e56e88ad1152449606421a8:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+66f995c08011c59e0e56e88ad1152449606421a8:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+90d69d590cce66a46d3d4c65e914b04bd726ddb9:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+90d69d590cce66a46d3d4c65e914b04bd726ddb9:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob c944998263c6 一致
+263890e0c28052e028a467fbecee16ba9d114022:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519_enc:private-key:1
+# B · 上游 SSH 测试夹具，测试消费路径明确；上游同提交同路径 Git blob e5cd19198d70 一致
+263890e0c28052e028a467fbecee16ba9d114022:packages/dsh-tauri-ssh/src/host/service/fixtures/id_ed25519:private-key:1
