@@ -21,4 +21,4 @@ Attribution planned for accepted releases: Free code signing provided by [SignPa
 
 The interactive Windows installer presents a privacy notice before the license page and links to the full policy. The notice covers services for account linking, the plugin catalog and usage records, as well as third-party services used through plugins or model providers.
 
-[Full HanaMesh privacy policy](https://market.hanamesh.com/privacy)
+[Full HanaMesh privacy policy preview](privacy-policy-preview.md)
