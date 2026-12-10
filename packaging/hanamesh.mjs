@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { Script } from 'node:vm'
+import U3 from './u3-hero.cjs'
 import { stripJsonc } from '../scripts/bundle-metadata.mjs'
 import { deploySidebarBrand, sidebarBrandEntry, verifySidebarBrandFiles, verifySidebarBrandManifest } from './sidebar-brand.mjs'
 import { writeWindowsInstallerConfig } from './windows-installer.mjs'
@@ -20,9 +22,10 @@ const seeds = [
   ['@hanamesh/theme', '0.2.1', 'HanaMesh Theme', 'hanamesh-core'],
 ]
 const suite = ['@hanamesh/hanamesh', '0.2.2']
-const localePack = ['@hanamesh/brand-locales', '0.2.0', 'HanaMesh Desktop Languages', 'hanamesh-brand']
+const localePack = ['@hanamesh/brand-locales', '0.2.1', 'HanaMesh Desktop Languages', 'hanamesh-brand']
 const profilePackages = [...seeds, localePack]
 const channelPatch = 'hanamesh-channel.patch.yml'
+const heroPreload = 'hanamesh-u3-hero.cjs'
 const channel = process.env.HANAMESH_CHANNEL ?? 'staging'
 assert(['staging', 'production'].includes(channel), 'HANAMESH_CHANNEL must be staging or production')
 const originsByChannel = {
@@ -87,6 +90,43 @@ function verify() {
     originalConstants.replace(homeName, 'pub const DSH_HOME_DIR_NAME: &str = concat!(".", env!("DSH_APP_IDENTIFIER"));'),
     'U1: only the default DSH home directory name may change')
   allowed.add(constants)
+  const launch = 'apps/desktop/src-tauri/src/service/workflow/launch.rs'
+  const dlg2Baseline = '70eddb679e46e5cb4f29f69be6ff6a265e3c902b'
+  const originalLaunch = execFileSync('git', ['show', `${dlg2Baseline}:${launch}`], { cwd: root, encoding: 'utf8' })
+  const edits = [
+    ['    let native_bridge = if config::asar_ancestor(&dsh_binary_path).is_some() {', `    let hero_preload = if option_env!("HANAMESH_HERO_U3").is_some() {
+        let path = resources
+            .as_ref()
+            .ok_or("U3_HERO_RESOURCES_MISSING: desktop resource directory unavailable")?
+            .join("resources")
+            .join("hanamesh-u3-hero.cjs");
+        if !path.is_file() {
+            return Err("U3_HERO_PRELOAD_MISSING: packaged hero hook unavailable".to_string());
+        }
+        Some(path)
+    } else {
+        None
+    };
+`],
+    ['                        if let Some(bridge) = &native_bridge {', `                        if let Some(preload) = &hero_preload {
+                            args.splice(
+                                0..0,
+                                [
+                                    OsString::from("--require"),
+                                    preload.as_os_str().to_os_string(),
+                                ],
+                            );
+                        }
+`],
+  ]
+  let expectedLaunch = originalLaunch
+  for (const [anchor, inserted] of edits) {
+    assert.equal(expectedLaunch.split(anchor).length, 2, 'U3: upstream launch anchor changed')
+    expectedLaunch = expectedLaunch.replace(anchor, inserted + anchor)
+  }
+  assert.equal(readFileSync(path.join(root, launch), 'utf8').replaceAll('\r\n', '\n'),
+    expectedLaunch, 'U3: only the staged hero preload path and argument may be added to DLG2 launch')
+
   const unexpected = files.filter(file => !file.startsWith('packaging/') && !allowed.has(file))
   assert.deepEqual(unexpected, [], 'changes exceed branding, seed and packaging scope')
   const original = JSON.parse(stripJsonc(execFileSync('git', ['show', `${baseline}:apps/desktop/src-tauri/resources/manifest.jsonc`], { cwd: root, encoding: 'utf8' })))
@@ -190,6 +230,18 @@ function verifyOrigins(name, packageRoot, patch, target = channel) {
   return expected
 }
 
+function heroPreloadSource() {
+  return readFileSync(new URL('./u3-hero.cjs', import.meta.url), 'utf8')
+}
+
+function verifyHeroAnchors(bundle = U3.resolveBundle(path.join(root, 'package.json'))) {
+  const before = readFileSync(bundle, 'utf8')
+  const after = U3.rewriteHero(before)
+  new Script(after, { filename: 'U3 branded conversation client' })
+  const sha256 = source => createHash('sha256').update(source).digest('hex')
+  process.stdout.write(`${JSON.stringify({ U3: 'PASS', bundle, originalSha256: sha256(before), patchedSha256: sha256(after) })}\n`)
+}
+
 function verifySeeds(resourceRoot = resources) {
   const modules = path.join(resourceRoot, 'node_modules')
   const manifest = JSON.parse(stripJsonc(readFileSync(path.join(resourceRoot, 'manifest.jsonc'), 'utf8')))
@@ -215,6 +267,10 @@ function verifySeeds(resourceRoot = resources) {
   verifyManifestSuite(manifest)
   verifySidebarBrandManifest(manifest)
   verifySidebarBrandFiles(modules)
+  if (resourceRoot !== resources) {
+    assert.equal(readFileSync(path.join(resourceRoot, heroPreload), 'utf8'),
+      heroPreloadSource(), 'U3: packaged launch hook differs from the verified source')
+  }
   const [suiteName, suiteVersion] = suite
   const aggregate = packages.filter(entry => entry.name === suiteName)
   assert.deepEqual(aggregate.map(({version}) => version), [suiteVersion])
@@ -365,6 +421,9 @@ switch (command) {
   case 'assets':
     assets()
     break
+  case 'verify-u3':
+    verifyHeroAnchors(args[0])
+    break
   case 'dry-origins':
     dryOrigins(args[0] ? path.resolve(args[0]) : undefined)
     break
@@ -377,6 +436,7 @@ switch (command) {
   case 'build': {
     prepare()
     verify()
+    verifyHeroAnchors()
     dryOrigins()
     run(['build:plugins'])
     run(['--filter', 'dsh-desktop', 'build'])
@@ -402,9 +462,9 @@ switch (command) {
     const windowsConfig = process.platform === 'win32'
       ? ['--config', writeWindowsInstallerConfig(path.join(desktop, 'src-tauri'))]
       : []
-    run(['tauri', 'build', '--config', config, ...channelConfig, ...macConfig, ...windowsConfig, ...args], { DSH_DISTRO_MANAGED: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
+    run(['tauri', 'build', '--config', config, ...channelConfig, ...macConfig, ...windowsConfig, ...args], { DSH_DISTRO_MANAGED: '1', HANAMESH_HERO_U3: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
     break
   }
   default:
-    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|brand|verify-seeds [resources path]|assets|dry-origins [tarball dir]|frontend|build [tauri build options]')
+    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|verify-u3 [client bundle]|brand|verify-seeds [resources path]|assets|dry-origins [tarball dir]|frontend|build [tauri build options]')
 }

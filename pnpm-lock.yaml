@@ -56,9 +56,6 @@ catalogs:
     '@genapi/presets':
       specifier: ^4.1.4
       version: 4.1.4
-    '@hanamesh/brand-locales':
-      specifier: 0.2.0
-      version: 0.2.0
     '@hanamesh/hanamesh':
       specifier: 0.2.2
       version: 0.2.2
@@ -1043,8 +1040,8 @@ importers:
   packages/builtin-plugin-bundle:
     dependencies:
       '@hanamesh/brand-locales':
-        specifier: 'catalog:'
-        version: 0.2.0(@deepseek-ai/dsh-client-locale@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
+        specifier: file:../../packaging/vendor/hanamesh-brand-locales-0.2.1.tgz
+        version: file:packaging/vendor/hanamesh-brand-locales-0.2.1.tgz(@deepseek-ai/dsh-client-locale@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))
       '@hanamesh/hanamesh':
         specifier: 'catalog:'
         version: 0.2.2(73131c7670e731ae2100ea1353ace47f)
@@ -3370,8 +3367,9 @@ packages:
       viem:
         optional: true
 
-  '@hanamesh/brand-locales@0.2.0':
-    resolution: {integrity: sha512-Uk2D0FJeV+yW6kdHEhyWDPUnG3RGI0TcMmPJGnNHu99ben0SEp/88lZVFdhm3qbMepskqEWijALgo+HBge6t9w==}
+  '@hanamesh/brand-locales@file:packaging/vendor/hanamesh-brand-locales-0.2.1.tgz':
+    resolution: {integrity: sha512-oYpOAWgh3adL/mc6eMPdRn2JyMYzeL3WuEQTfdXNn82i7pBJnT4VOLARfy8a5+p8XMNE++qcfKSvHycMJVrXaQ==, tarball: file:packaging/vendor/hanamesh-brand-locales-0.2.1.tgz}
+    version: 0.2.1
     engines: {node: '>=24.13.1 <25'}
     peerDependencies:
       '@deepseek-ai/dsh-client-locale': '>=0.2.0-rc.2 <0.3.0-0 || >=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0'
@@ -12024,7 +12022,7 @@ snapshots:
 
   '@hanamesh/api-contracts@0.37.0': {}
 
-  '@hanamesh/brand-locales@0.2.0(@deepseek-ai/dsh-client-locale@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))':
+  '@hanamesh/brand-locales@file:packaging/vendor/hanamesh-brand-locales-0.2.1.tgz(@deepseek-ai/dsh-client-locale@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))':
     dependencies:
       '@deepseek-ai/dsh-client-locale': 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)
 

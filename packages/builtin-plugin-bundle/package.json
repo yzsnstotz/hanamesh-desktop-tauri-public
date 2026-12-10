@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "@hanamesh/brand-locales": "catalog:",
+    "@hanamesh/brand-locales": "file:../../packaging/vendor/hanamesh-brand-locales-0.2.1.tgz",
     "@hanamesh/hanamesh": "catalog:",
     "dsh-taiwind": "catalog:",
     "dsh-tauri": "workspace:*",

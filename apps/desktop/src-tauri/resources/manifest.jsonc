@@ -124,14 +124,14 @@
       {
         "id": "@hanamesh/brand-locales",
         "package": "@hanamesh/brand-locales",
-        "spec": "@hanamesh/brand-locales@0.2.0",
+        "spec": "@hanamesh/brand-locales@0.2.1",
         "name": "HanaMesh Desktop Languages",
         "repo": "https://github.com/yzsnstotz/hanamesh-brand"
       },
       {
         "id": "@hanamesh/desktop-sidebar-brand",
         "package": "@hanamesh/desktop-sidebar-brand",
-        "spec": "@hanamesh/desktop-sidebar-brand@0.1.0",
+        "spec": "@hanamesh/desktop-sidebar-brand@0.1.1",
         "name": "HanaMesh Desktop Sidebar Brand",
         "repo": "https://github.com/yzsnstotz/hanamesh-desktop-tauri"
       }

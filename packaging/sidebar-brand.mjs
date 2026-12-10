@@ -15,9 +15,9 @@ export const sidebarBrandEntry = {
 }
 
 function sidebarClientFactory(require, imageUrl) {
-  const { createElement } = require('react')
+  const { createElement, Fragment } = require('react')
 
-  function SidebarMark({ size }) {
+  function RainbowMark({ size }) {
     return createElement('img', {
       src: imageUrl,
       alt: '',
@@ -28,16 +28,29 @@ function sidebarClientFactory(require, imageUrl) {
   }
 
   function SidebarName() {
-    return createElement('span', { style: { fontWeight: 600, whiteSpace: 'nowrap' } }, 'HanaMesh')
+    return createElement(Fragment, null,
+      createElement('style', null, `
+        [data-window-drag]:has(> :is(button, span) [data-hanamesh-brand-name])
+          > :is(button, span):has([data-hanamesh-brand-name]) {
+          justify-content: flex-start !important;
+        }
+      `),
+      createElement('span', {
+        'data-hanamesh-brand-name': '',
+        style: { fontWeight: 600, whiteSpace: 'nowrap' },
+      }, 'HanaMesh'),
+    )
   }
 
   function apply(ctx) {
     // Single slots select the lowest priority. The official occupants use 0.
     ctx.slots.inject('sidebar.brand.mark', () =>
       ctx.slots.inject('sidebar.brand.name', function* () {
-        yield ctx.slots.register({ name: 'sidebar.brand.mark', priority: -1 }, SidebarMark)
+        yield ctx.slots.register({ name: 'sidebar.brand.mark', priority: -1 }, RainbowMark)
         yield ctx.slots.register({ name: 'sidebar.brand.name', priority: -1 }, SidebarName)
       }))
+    ctx.slots.inject('conversation.hero.brand.mark', () =>
+      ctx.slots.register({ name: 'conversation.hero.brand.mark', priority: -1 }, RainbowMark))
   }
 
   return { inject: ['slots'], apply }

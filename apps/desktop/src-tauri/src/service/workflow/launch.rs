@@ -850,6 +850,19 @@ pub(super) async fn launch_prepared(
         user_pnpm,
         core_version,
     } = plan;
+    let hero_preload = if option_env!("HANAMESH_HERO_U3").is_some() {
+        let path = resources
+            .as_ref()
+            .ok_or("U3_HERO_RESOURCES_MISSING: desktop resource directory unavailable")?
+            .join("resources")
+            .join("hanamesh-u3-hero.cjs");
+        if !path.is_file() {
+            return Err("U3_HERO_PRELOAD_MISSING: packaged hero hook unavailable".to_string());
+        }
+        Some(path)
+    } else {
+        None
+    };
     let native_bridge = if config::asar_ancestor(&dsh_binary_path).is_some() {
         Some(crate::service::core::prepare_native_bridge(&bin_dir)?)
     } else {
@@ -1172,6 +1185,15 @@ pub(super) async fn launch_prepared(
                             report_path,
                             use_system_ca,
                         );
+                        if let Some(preload) = &hero_preload {
+                            args.splice(
+                                0..0,
+                                [
+                                    OsString::from("--require"),
+                                    preload.as_os_str().to_os_string(),
+                                ],
+                            );
+                        }
                         if let Some(bridge) = &native_bridge {
                             args.splice(
                                 0..0,

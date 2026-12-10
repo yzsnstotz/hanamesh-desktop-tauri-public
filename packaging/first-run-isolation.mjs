@@ -7,11 +7,13 @@ import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { verifyDesktopHero } from './first-run-hero.mjs'
 
-const usage = 'node packaging/first-run-isolation.mjs <installed .app> <empty work dir> <download cache dir> [--loopback-origins]'
+const usage = 'node packaging/first-run-isolation.mjs <installed .app> <empty work dir> <download cache dir> [--loopback-origins] [--verify-hero]'
 const [appArg, workArg, cacheArg] = process.argv.slice(2, 5)
 assert(appArg && workArg && cacheArg, usage)
 const loopbackOrigins = process.argv.includes('--loopback-origins')
+const verifyHero = process.argv.includes('--verify-hero')
 const root = path.resolve(import.meta.dirname, '..')
 const { chromium } = createRequire(path.join(root, 'package.json'))('playwright')
 const app = path.resolve(appArg)
@@ -134,12 +136,20 @@ try {
     assert(existsSync(path.join(expectedHome, 'profiles', 'desktop', 'node_modules', id, 'package.json')), `${id} missing from the HanaMesh profile`)
   }
   assert.deepEqual(pluginErrors(), {}, 'built-in plugin installation recorded errors')
+  if (loopbackOrigins || verifyHero) {
+    await page.waitForURL(url => url.origin === new URL(runtime.service_url).origin, { timeout: 45_000 })
+    await page.locator('[data-slot="sidebar.brand.name"]').first().waitFor({ state: 'visible', timeout: 30_000 })
+  }
   if (loopbackOrigins) {
     const core = await page.evaluate(async () => (await fetch('/api/hanamesh/core/state', { credentials: 'same-origin', redirect: 'error' })).json())
     assert.equal(core.serverOrigin, 'http://127.0.0.1:9', 'Core must use the loopback origin, never the channel server')
   }
   const upstreamAfter = treeDigest(upstreamHome)
   assert.equal(upstreamAfter, upstreamBefore, 'the upstream DSH home was modified')
+  if (verifyHero) {
+    assert.equal(runtime.app_version, readPlist('CFBundleShortVersionString'))
+    await verifyDesktopHero(page, work, invoke, report)
+  }
   await report('passed', { dataDir: runtime.data_dir, appVersion: runtime.app_version, builtIn, upstreamAfter })
 } catch (error) {
   await report('failed', { message: error.message })

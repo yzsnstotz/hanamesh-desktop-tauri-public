@@ -1,8 +1,8 @@
 {
   "name": "@hanamesh/desktop-sidebar-brand",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
-  "description": "HanaMesh Desktop sidebar artwork",
+  "description": "HanaMesh Desktop sidebar and conversation brand",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -13,7 +13,8 @@
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation"
       ],
       "platform": "web"
     },
