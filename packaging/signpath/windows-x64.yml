@@ -1,0 +1,91 @@
+name: HanaMesh Windows x64 unsigned NSIS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nsis:
+    if: ${{ github.repository == 'yzsnstotz/hanamesh-desktop-tauri' && !github.event.repository.private }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CI: 'true'
+      HANAMESH_CHANNEL: production
+      TARGET: x86_64-pc-windows-msvc
+      RUSTUP_TOOLCHAIN: 1.98.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.13.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - name: Lock build inputs
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'SOURCE_SHA_MISMATCH' }
+          $submodules = @(git submodule status --recursive)
+          if ($LASTEXITCODE -ne 0 -or !$submodules -or ($submodules -match '^[+U-]')) {
+            throw 'SOURCE_GITLINK_MISMATCH'
+          }
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { throw 'RUSTUP_FAILED' }
+          node packaging/hanamesh.mjs verify
+      - name: Install frozen dependencies
+        run: |
+          node packaging/hanamesh.mjs prepare
+          if ($LASTEXITCODE -ne 0) { throw 'PREPARE_FAILED' }
+          pnpm install --frozen-lockfile
+      - name: Build unsigned NSIS
+        run: node packaging/hanamesh.mjs build --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Record artifact and inputs
+        shell: pwsh
+        run: |
+          $release = "apps/desktop/src-tauri/target/$env:TARGET/release"
+          $installers = @(Get-ChildItem -LiteralPath "$release/bundle/nsis" -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'EXPECTED_ONE_NSIS_INSTALLER' }
+          $exe = $installers[0]
+          if ((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status -ne 'NotSigned') {
+            throw 'EXPECTED_UNSIGNED_INSTALLER'
+          }
+          $version = (Get-Content packaging/tauri.hanamesh.conf.json -Raw | ConvertFrom-Json).version
+          if ($exe.Name -ne "HanaMesh_${version}_x64-setup.exe") { throw 'UNEXPECTED_INSTALLER_NAME' }
+          $provenance = [ordered]@{
+            commit = $env:GITHUB_SHA
+            gitlinks = @(git submodule status --recursive)
+            runnerImage = $env:ImageOS
+            runnerImageVersion = $env:ImageVersion
+            workflowRun = $env:GITHUB_RUN_ID
+            channel = $env:HANAMESH_CHANNEL
+            target = $env:TARGET
+            node = node --version
+            pnpm = pnpm --version
+            rustc = rustc --version
+            pnpmLockSHA256 = (Get-FileHash pnpm-lock.yaml).Hash.ToLowerInvariant()
+            cargoLockSHA256 = (Get-FileHash apps/desktop/src-tauri/Cargo.lock).Hash.ToLowerInvariant()
+            installer = $exe.Name
+            bytes = $exe.Length
+            sha256 = (Get-FileHash -LiteralPath $exe.FullName).Hash.ToLowerInvariant()
+            signatureStatus = 'NotSigned'
+          }
+          New-Item -ItemType Directory signpath-build | Out-Null
+          Copy-Item -LiteralPath $exe.FullName -Destination signpath-build
+          $provenance | ConvertTo-Json -Depth 5 | Set-Content signpath-build/provenance.json
+      - name: Upload unsigned NSIS
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: hanamesh-windows-x64-unsigned
+          path: signpath-build/*-setup.exe
+          if-no-files-found: error
+      - name: Upload provenance
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: hanamesh-windows-x64-provenance
+          path: signpath-build/provenance.json
+          if-no-files-found: error

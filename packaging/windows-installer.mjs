@@ -7,7 +7,7 @@ const normalShell = '$SYSDIR' + windowsPowerShell
 const nativeShell = '$WINDIR\\Sysnative' + windowsPowerShell
 const invocation = shell => 'nsExec::ExecToStack `' + `"${shell}" -NoProfile -NonInteractive -Command "` + '${DSH_PROCESS_COMMAND}"`'
 
-export function windowsInstallerTemplate(source) {
+export function windowsInstallerTemplate(source, privacyPage) {
   const lines = source.split(/\r?\n/)
   const definitions = lines.filter(line => line.startsWith('  !define DSH_PROCESS_COMMAND '))
   assert.equal(definitions.length, 1, 'expected one upstream installer process command')
@@ -25,9 +25,12 @@ export function windowsInstallerTemplate(source) {
     replacement = replacement.replace(oldText, newText)
   }
 
+  const privacyAnchor = '; 2. License Page (if defined)'
+  assert.equal(lines.filter(line => line === privacyAnchor).length, 1, 'expected upstream license page anchor')
   const normalCall = invocation(normalShell)
   assert.equal(lines.filter(line => line.trim() === normalCall).length, 2, 'expected native process query and stop calls')
   return lines.map(line => {
+    if (line === privacyAnchor) return 'Page custom HanaMeshPrivacyPage\n' + line
     if (line === command) return replacement
     if (line.trim() !== normalCall) return line
     const indent = line.slice(0, line.indexOf(normalCall))
@@ -38,7 +41,7 @@ export function windowsInstallerTemplate(source) {
       `  ${normalCall}`,
       '${EndIf}',
     ].map(entry => indent + entry).join('\n')
-  }).join('\n')
+  }).join('\n') + '\n' + privacyPage
 }
 
 export function writeWindowsInstallerConfig(tauriRoot) {
@@ -46,7 +49,9 @@ export function writeWindowsInstallerConfig(tauriRoot) {
   const output = path.join(tauriRoot, 'target', 'hanamesh-packaging')
   mkdirSync(output, { recursive: true })
   const template = path.join(output, 'installer.nsi')
-  writeFileSync(template, windowsInstallerTemplate(readFileSync(path.join(templates, 'installer.nsi'), 'utf8')))
+  const source = readFileSync(path.join(templates, 'installer.nsi'), 'utf8')
+  const privacyPage = readFileSync(new URL('./privacy-page.nsh', import.meta.url), 'utf8')
+  writeFileSync(template, windowsInstallerTemplate(source, privacyPage))
   const config = path.join(output, 'windows.json')
   writeFileSync(config, JSON.stringify({ bundle: { windows: { nsis: { template } } } }))
   return config

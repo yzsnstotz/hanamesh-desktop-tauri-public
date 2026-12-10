@@ -36,6 +36,7 @@ function verify() {
   const extra = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' })
   const files = [...new Set(`${changes}\n${extra}`.split('\n').filter(Boolean))]
   const allowed = new Set([
+    '.github/workflows/hanamesh-signpath-windows-x64.yml',
     'apps/desktop/src-tauri/resources/manifest.jsonc',
     'packages/builtin-plugin-bundle/package.json',
     'pnpm-lock.yaml',
