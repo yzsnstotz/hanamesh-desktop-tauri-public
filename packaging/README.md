@@ -48,3 +48,22 @@ HANAMESH_CHANNEL=staging node packaging/hanamesh.mjs verify-seeds "$INSTALLER_RE
 The branding build fixes `CARGO_TARGET_DIR` to this checkout's `apps/desktop/src-tauri/target`, which is also the upstream artifact layout. This prevents inherited machine configuration from sending the build to a shared target. Use an isolated Cargo home and Rustup home; retain the upstream signing hook and do not supply personal signing credentials for validation builds.
 
 Windows NSIS packaging derives a temporary installer template from the pinned upstream template. Its install and uninstall checks use native PowerShell `Get-Process` to match executable paths and verify the original start time before stopping the matching process using its .NET `Process` instance. The generated template selects native PowerShell through `Sysnative` when WOW64 exposes it. This preserves the process check for installations run with a Windows SSH token that cannot query `Win32_Process` through WMI. The upstream template stays intact.
+
+### Release acceptance
+
+From the release checkout, run these checks with Node 24.13.1. Commands using the
+HanaMesh CLI default to the version in `tauri.hanamesh.conf.json`. Pass the release
+version explicitly when rechecking an older installer.
+
+| Checklist | Release command or evidence |
+|---|---|
+| 1 · C1/C2/C3/C8/C24 and 2 · C4 | Mount the delivered DMG read-only. Run `HANAMESH_CHANNEL=production node packaging/hanamesh.mjs verify-installer "/mount/HanaMesh.app"` (use `staging` and `HanaMesh Staging.app` for staging). Save the macOS 26 Finder and Dock screenshots for owner review of system rendering. A change to the reviewed icon files requires a new approved reference and a fresh alpha check. |
+| 3 · C5 and 8 · C20 | Install the actual NSIS setup into a disposable Windows profile. Run `powershell.exe -NoProfile -File packaging/verify-windows-installer.ps1 -Setup <setup.exe> -InstalledDirectory <install-root>`. The command compares the primary large and small icons of setup, app and uninstaller, hashes the deployed notification icon, checks the app file version and records Authenticode. The unsigned internal build expects `NotSigned`. Public distribution requires `-ExpectedSignature Valid`. |
+| 4 · C12/C13/C14 | Run `node packaging/hanamesh.mjs verify`. Re-review the C12–C14 file differences against the next upstream pin before replacing the approved DLG2 reference. The launch file also retains the exact U3 additions check. |
+| 5 · C17 | Run `HANAMESH_CHANNEL=<channel> node packaging/hanamesh.mjs verify-seeds <resources>` with the installed app's `Contents/Resources/resources` and the matching channel. For an older installer, `node packaging/hanamesh.mjs verify-usage-default <resources>` checks only the packaged Core consent contract. |
+| 5 · C17 and 6 · C18 | Run `node packaging/first-run-isolation.mjs "<installed .app>" <new-work-dir> <download-cache> --loopback-origins --verify-release-policy` for both channels. The receipt records the fresh profile's consent and first notice, and the compiled desktop's update policy via IPC. |
+| 7 · C19 | On the approved signing machine, use `scripts/sign-on-mini.sh <native-tauri-dmg> <input-sha256> <new-work-dir> <channel> <version> <electron-macos-sign>`. Supply `HANAMESH_SIGN_IDENTITY` and `HANAMESH_NOTARY_PROFILE` through the signing environment. For a dedicated keychain, set `HANAMESH_SIGN_KEYCHAIN` and make it available to the nested signer via the signing machine's keychain search list. The script leaves the source DMG intact and writes the final DMG, checksum and signature/notarization receipts in its work directory. |
+| 9 · C22 | Run `HANAMESH_CHANNEL=staging node packaging/hanamesh.mjs stage-installer "<native installer>" "<delivery dir>"` (use `production` for production). Generate `SHA256SUMS` from the final delivery bytes, then run `node packaging/hanamesh.mjs verify-delivery "<delivery dir>"`. For example, staging macOS uses `HanaMesh_<version>-staging_aarch64.dmg`. |
+
+The naming and checksum regression cases run with
+`node --test --test-timeout=10000 packaging/verify-installer.test.mjs`.

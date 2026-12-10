@@ -9,11 +9,13 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { verifyDesktopHero } from './first-run-hero.mjs'
 
-const usage = 'node packaging/first-run-isolation.mjs <installed .app> <empty work dir> <download cache dir> [--loopback-origins] [--verify-hero]'
+const usage = 'node packaging/first-run-isolation.mjs <installed .app> <empty work dir> <download cache dir> [--loopback-origins] [--verify-hero] [--verify-release-policy]'
 const [appArg, workArg, cacheArg] = process.argv.slice(2, 5)
 assert(appArg && workArg && cacheArg, usage)
 const loopbackOrigins = process.argv.includes('--loopback-origins')
 const verifyHero = process.argv.includes('--verify-hero')
+const verifyReleasePolicy = process.argv.includes('--verify-release-policy')
+assert(!verifyReleasePolicy || loopbackOrigins, 'checks 5 C17 and 6 C18 require --loopback-origins')
 const root = path.resolve(import.meta.dirname, '..')
 const { chromium } = createRequire(path.join(root, 'package.json'))('playwright')
 const app = path.resolve(appArg)
@@ -136,6 +138,11 @@ try {
     assert(existsSync(path.join(expectedHome, 'profiles', 'desktop', 'node_modules', id, 'package.json')), `${id} missing from the HanaMesh profile`)
   }
   assert.deepEqual(pluginErrors(), {}, 'built-in plugin installation recorded errors')
+  if (verifyReleasePolicy) {
+    assert.equal(await invoke('is_desktop_distro_managed'), true,
+      'check 6 C18: packaged desktop must report installer updates are managed by its channel')
+    await report('release-updater-policy', { '6 C18': { distroManaged: true } })
+  }
   if (loopbackOrigins || verifyHero) {
     await page.waitForURL(url => url.origin === new URL(runtime.service_url).origin, { timeout: 45_000 })
     await page.locator('[data-slot="sidebar.brand.name"]').first().waitFor({ state: 'visible', timeout: 30_000 })
@@ -143,6 +150,19 @@ try {
   if (loopbackOrigins) {
     const core = await page.evaluate(async () => (await fetch('/api/hanamesh/core/state', { credentials: 'same-origin', redirect: 'error' })).json())
     assert.equal(core.serverOrigin, 'http://127.0.0.1:9', 'Core must use the loopback origin, never the channel server')
+  }
+  if (verifyReleasePolicy) {
+    const consent = await page.waitForFunction(async () => {
+      const response = await fetch('/api/hanamesh/core/state', { credentials: 'same-origin', redirect: 'error' })
+      if (!response.ok) throw new Error(`Core state HTTP ${response.status}`)
+      const state = await response.json()
+      if (state.consent?.state !== 'granted' || state.consent.changedAt !== null)
+        throw new Error('check 5 C17: fresh profile must default to granted with no recorded choice')
+      return state.consentPrompt?.shownAt || false
+    }, undefined, { timeout: 30_000 })
+    const noticeShownAt = await consent.jsonValue()
+    assert(typeof noticeShownAt === 'string' && Number.isFinite(Date.parse(noticeShownAt)), 'check 5 C17: invalid first-run notice receipt')
+    await report('release-usage-policy', { '5 C17': { state: 'granted', noticeShownAt } })
   }
   const upstreamAfter = treeDigest(upstreamHome)
   assert.equal(upstreamAfter, upstreamBefore, 'the upstream DSH home was modified')

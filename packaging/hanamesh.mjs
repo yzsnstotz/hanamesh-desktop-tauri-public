@@ -5,11 +5,12 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Script } from 'node:vm'
 import U3 from './u3-hero.cjs'
 import { stripJsonc } from '../scripts/bundle-metadata.mjs'
 import { deploySidebarBrand, sidebarBrandEntry, verifySidebarBrandFiles, verifySidebarBrandManifest } from './sidebar-brand.mjs'
+import { installerIdentity, stageInstaller, verifyDelivery, verifyMacInstaller } from './verify-installer.mjs'
 import { writeWindowsInstallerConfig } from './windows-installer.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -32,10 +33,25 @@ const originsByChannel = {
   staging: { serverOrigin: 'https://staging-api.hanamesh.com', websiteOrigin: 'https://staging.hanamesh.com' },
   production: { serverOrigin: 'https://api.hanamesh.com', websiteOrigin: 'https://market.hanamesh.com' },
 }
+const approvedDistroEnv = Object.freeze({ DSH_DISTRO_MANAGED: '1' })
 const marketConfig = "    - id: hanamesh-market\n      name: '@hanamesh/market'\n      config: {}"
+
+function approvedFile(ref, file, encoding = 'utf8') {
+  return execFileSync('git', ['show', `${ref}:${file}`], { cwd: root, encoding, maxBuffer: 8 * 1024 * 1024 })
+}
+
+function verifyMacIconFiles() {
+  for (const file of ['packaging/icon-macos.png', 'packaging/icon.icns']) {
+    assert(readFileSync(path.join(root, file)).equals(approvedFile(dlg2Baseline, file, 'buffer')),
+      `check 2 C4: ${file} differs from the reviewed no-border DLG2 artwork`)
+  }
+}
+
+const dlg2Baseline = '70eddb679e46e5cb4f29f69be6ff6a265e3c902b'
 
 function verify() {
   const baseline = '0e94af32828ace6f7c0403b41986b91eb141229d'
+  verifyMacIconFiles()
   const changes = execFileSync('git', ['diff', '--no-renames', '--name-only', baseline], { cwd: root, encoding: 'utf8' })
   const extra = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' })
   const files = [...new Set(`${changes}\n${extra}`.split('\n').filter(Boolean))]
@@ -46,6 +62,8 @@ function verify() {
     'pnpm-workspace.yaml',
     'scripts/build-plugins.ts',
     'scripts/build-plugins.test.mjs',
+    'scripts/sign-on-mini.sh',
+    'scripts/macos-bundle-parity.py',
     'apps/desktop/src-tauri/src/config/manifest.rs',
     'apps/desktop/src-tauri/src/service/plugin/mod.rs',
     'apps/desktop/src-tauri/src/service/plugin/install/mod.rs',
@@ -55,6 +73,16 @@ function verify() {
     'apps/desktop/src-tauri/src/service/workflow/launch.rs',
     'docs/releases/desktop-hanamesh-suite.md',
   ])
+  const overlay = JSON.parse(readFileSync(path.join(root, 'packaging/tauri.hanamesh.conf.json'), 'utf8'))
+  const ico = '../../../packaging/icon.ico'
+  const nsis = overlay.bundle.windows.nsis
+  assert.deepEqual(overlay.bundle.icon.filter(icon => icon.endsWith('.ico')), [ico], 'check 3 C5: application ICO configuration changed')
+  assert.equal(nsis.installerIcon, ico, 'check 3 C5: NSIS installer ICO changed')
+  assert.equal(nsis.uninstallerIcon, ico, 'check 3 C5: NSIS uninstaller ICO changed')
+  assert.equal(overlay.bundle.resources['../../../packaging/32x32.png'], 'icons/hanamesh.png',
+    'check 3 C5: Windows notification icon resource mapping changed')
+  assert.equal(overlay.plugins.notifications.windows.iconPath, 'icons/hanamesh.png',
+    'check 3 C5: Windows notification icon configuration changed')
   const brandIcons = JSON.parse(readFileSync(path.join(root, 'packaging/brand-icons.json'), 'utf8'))
   for (const [file, sha256] of Object.entries(brandIcons)) {
     assert.match(file, /^apps\/desktop\/src-tauri\/icons\/(?:[\w@.-]+\/)*[\w@.-]+\.(?:png|ico|icns)$/)
@@ -91,8 +119,29 @@ function verify() {
     'U1: only the default DSH home directory name may change')
   allowed.add(constants)
   const launch = 'apps/desktop/src-tauri/src/service/workflow/launch.rs'
-  const dlg2Baseline = '70eddb679e46e5cb4f29f69be6ff6a265e3c902b'
-  const originalLaunch = execFileSync('git', ['show', `${dlg2Baseline}:${launch}`], { cwd: root, encoding: 'utf8' })
+  const tauriSource = 'apps/desktop/src-tauri/src'
+  const approvedSource = new Map([
+    [`${tauriSource}/config/manifest.rs`, 'C12'],
+    [`${tauriSource}/service/plugin/mod.rs`, 'C12'],
+    [`${tauriSource}/service/plugin/preset.rs`, 'C12/C13'],
+    [`${tauriSource}/service/plugin/install/mod.rs`, 'C13'],
+    [`${tauriSource}/service/profile/carrier.mjs`, 'C13'],
+    [`${tauriSource}/service/profile/carrier.test.cjs`, 'C13'],
+    ['scripts/build-plugins.ts', 'C14'],
+    ['scripts/build-plugins.test.mjs', 'C14'],
+  ])
+  for (const [file, clauses] of approvedSource) {
+    const expected = approvedFile(dlg2Baseline, file)
+    const current = readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n')
+    if (current !== expected) {
+      const lines = expected.split('\n')
+      const working = current.split('\n')
+      const firstDifference = lines.findIndex((line, index) => working[index] !== line)
+      const line = firstDifference === -1 ? lines.length + 1 : firstDifference + 1
+      assert.fail(`check 4 ${clauses}: ${file}:${line} differs from the approved DLG2 source`)
+    }
+  }
+  const originalLaunch = approvedFile(dlg2Baseline, launch)
   const edits = [
     ['    let native_bridge = if config::asar_ancestor(&dsh_binary_path).is_some() {', `    let hero_preload = if option_env!("HANAMESH_HERO_U3").is_some() {
         let path = resources
@@ -125,7 +174,7 @@ function verify() {
     expectedLaunch = expectedLaunch.replace(anchor, inserted + anchor)
   }
   assert.equal(readFileSync(path.join(root, launch), 'utf8').replaceAll('\r\n', '\n'),
-    expectedLaunch, 'U3: only the staged hero preload path and argument may be added to DLG2 launch')
+    expectedLaunch, 'check 4 C12/C13 and U3: only the staged hero preload path and argument may be added to DLG2 launch')
 
   const unexpected = files.filter(file => !file.startsWith('packaging/') && !allowed.has(file))
   assert.deepEqual(unexpected, [], 'changes exceed branding, seed and packaging scope')
@@ -143,7 +192,7 @@ function verify() {
   assert(!current.plugins['built-in'].some(entry => entry.package === '@hanamesh/brand' || entry.id === '@hanamesh/brand'),
     'the desktop profile must activate the language pack separately from the Brand visual plugin')
   const implementationFiles = files.filter(file => !file.startsWith('packaging/') && /\.(?:rs|ts|tsx|mjs|cjs|js)$/.test(file))
-  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: implementationFiles.length, implementationFiles, corePolicy: 'upstream' })}\n`)
+  process.stdout.write(`${JSON.stringify({ baseline, ownedFiles: files, implementationChanges: implementationFiles.length, implementationFiles, corePolicy: 'upstream', '2 C4 artwork': 'PASS', '3 C5 config': 'PASS', '4 C12/C13/C14': 'PASS' })}\n`)
 }
 
 function run(args, extra = {}) {
@@ -242,7 +291,7 @@ function verifyHeroAnchors(bundle = U3.resolveBundle(path.join(root, 'package.js
   process.stdout.write(`${JSON.stringify({ U3: 'PASS', bundle, originalSha256: sha256(before), patchedSha256: sha256(after) })}\n`)
 }
 
-function verifySeeds(resourceRoot = resources) {
+async function verifySeeds(resourceRoot = resources) {
   const modules = path.join(resourceRoot, 'node_modules')
   const manifest = JSON.parse(stripJsonc(readFileSync(path.join(resourceRoot, 'manifest.jsonc'), 'utf8')))
   const packages = []
@@ -328,8 +377,18 @@ function verifySeeds(resourceRoot = resources) {
       assert.deepEqual(new Set(data.components.map(row => row.moduleName)), new Set(members), `Core ${file} members differ from its package declaration`)
     }
   }
+  const usageConsent = await verifyUsageDefault(resourceRoot)
   packages.sort((a, b) => a.path.localeCompare(b.path, 'en'))
-  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), suite: { name: suiteName, version: suiteVersion }, seeds: deployedPackages, localePack: deployedLocalePack, sidebarBrand: sidebarBrandEntry.spec, appHostPresent: false })}\n`)
+  process.stdout.write(`${JSON.stringify({ resourceRoot: path.resolve(resourceRoot), channel, packages: packages.length, packageMetadataSha256: createHash('sha256').update(JSON.stringify(packages)).digest('hex'), suite: { name: suiteName, version: suiteVersion }, seeds: deployedPackages, localePack: deployedLocalePack, sidebarBrand: sidebarBrandEntry.spec, appHostPresent: false, '5 C17': usageConsent })}\n`)
+}
+
+async function verifyUsageDefault(resourceRoot) {
+  const core = path.join(resourceRoot, 'node_modules', '@hanamesh/core')
+  const contracts = path.join(core, 'lib/contracts.js')
+  const { INITIAL_CORE_SNAPSHOT } = await import(pathToFileURL(contracts))
+  assert.deepEqual(INITIAL_CORE_SNAPSHOT?.consent, { state: 'granted', changedAt: null },
+    'check 5 C17: packaged Core must default to granted with no recorded choice')
+  return INITIAL_CORE_SNAPSHOT.consent
 }
 
 function readSuitePatch(modules) {
@@ -396,11 +455,11 @@ function dryOrigins(cacheRoot) {
   }
 }
 
-function assets() {
+async function assets() {
   const modules = path.join(resources, 'node_modules')
   deploySidebarBrand(modules)
   writeFileSync(path.join(modules, channelPatch), effectiveChannelPatch(readSuitePatch(modules), channel))
-  verifySeeds()
+  await verifySeeds()
   brand()
 }
 
@@ -416,10 +475,10 @@ switch (command) {
     brand()
     break
   case 'verify-seeds':
-    verifySeeds(args[0] ? path.resolve(args[0]) : resources)
+    await verifySeeds(args[0] ? path.resolve(args[0]) : resources)
     break
   case 'assets':
-    assets()
+    await assets()
     break
   case 'verify-u3':
     verifyHeroAnchors(args[0])
@@ -427,11 +486,31 @@ switch (command) {
   case 'dry-origins':
     dryOrigins(args[0] ? path.resolve(args[0]) : undefined)
     break
+  case 'verify-installer': {
+    assert(args.length === 1 || args.length === 2, 'verify-installer <mounted .app> [version]')
+    verifyMacIconFiles()
+    const installer = verifyMacInstaller(args[0], installerIdentity(channel, args[1]))
+    execFileSync('swift', [path.join(root, 'packaging/verify-macos-icon.swift'), path.join(root, 'packaging/icon-macos.png')], { stdio: 'inherit' })
+    console.log(JSON.stringify({ ...installer, '2 C4 alpha': 'PASS' }))
+    break
+  }
+  case 'verify-usage-default':
+    assert.equal(args.length, 1, 'verify-usage-default <resources directory>')
+    console.log(JSON.stringify({ '5 C17': await verifyUsageDefault(path.resolve(args[0])) }))
+    break
+  case 'stage-installer':
+    assert(args.length === 2 || args.length === 3, 'stage-installer <native installer> <delivery directory> [version]')
+    console.log(stageInstaller(args[0], args[1], installerIdentity(channel, args[2])))
+    break
+  case 'verify-delivery':
+    assert(args.length === 1 || args.length === 2, 'verify-delivery <delivery directory> [version]')
+    console.log(JSON.stringify({ '9 C22': 'PASS', installers: verifyDelivery(args[0], args[1]) }))
+    break
   case 'frontend':
     prepare()
     run(['build:plugins'])
     run(['--filter', 'dsh-desktop', 'build'])
-    assets()
+    await assets()
     break
   case 'build': {
     prepare()
@@ -440,13 +519,14 @@ switch (command) {
     dryOrigins()
     run(['build:plugins'])
     run(['--filter', 'dsh-desktop', 'build'])
-    assets()
+    await assets()
     const config = path.join(root, 'packaging/tauri.hanamesh.conf.json')
     const channelConfig = []
     if (channel === 'staging') {
+      const { identifier, productName } = installerIdentity(channel)
       const channelFile = path.join(desktop, 'src-tauri/target', 'hanamesh-staging.json')
       mkdirSync(path.dirname(channelFile), { recursive: true })
-      writeFileSync(channelFile, JSON.stringify({ identifier: 'com.hanamesh.desktop.staging', productName: 'HanaMesh Staging' }))
+      writeFileSync(channelFile, JSON.stringify({ identifier, productName }))
       channelConfig.push('--config', channelFile)
     }
     const macConfig = []
@@ -462,9 +542,10 @@ switch (command) {
     const windowsConfig = process.platform === 'win32'
       ? ['--config', writeWindowsInstallerConfig(path.join(desktop, 'src-tauri'))]
       : []
-    run(['tauri', 'build', '--config', config, ...channelConfig, ...macConfig, ...windowsConfig, ...args], { DSH_DISTRO_MANAGED: '1', HANAMESH_HERO_U3: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
+    console.log('check 6 C18 build: DSH_DISTRO_MANAGED=' + approvedDistroEnv.DSH_DISTRO_MANAGED)
+    run(['tauri', 'build', '--config', config, ...channelConfig, ...macConfig, ...windowsConfig, ...args], { ...approvedDistroEnv, HANAMESH_HERO_U3: '1', CARGO_TARGET_DIR: path.join(desktop, 'src-tauri/target') })
     break
   }
   default:
-    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|verify-u3 [client bundle]|brand|verify-seeds [resources path]|assets|dry-origins [tarball dir]|frontend|build [tauri build options]')
+    throw new Error('Usage: node packaging/hanamesh.mjs prepare|verify|verify-u3 [client bundle]|brand|verify-seeds [resources path]|verify-installer <app> [version]|verify-usage-default <resources>|stage-installer <native installer> <delivery dir> [version]|verify-delivery <delivery dir> [version]|assets|dry-origins [tarball dir]|frontend|build [tauri build options]')
 }
