@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   nsis:
-    if: ${{ github.repository == 'yzsnstotz/hanamesh-desktop-tauri' && !github.event.repository.private }}
+    if: ${{ github.repository == 'yzsnstotz/hanamesh-desktop-tauri-public' && github.ref == 'refs/heads/main' && !github.event.repository.private }}
     runs-on: windows-2022
     timeout-minutes: 60
     env:

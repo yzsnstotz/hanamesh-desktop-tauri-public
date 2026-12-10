@@ -37,6 +37,7 @@ function verify() {
   const files = [...new Set(`${changes}\n${extra}`.split('\n').filter(Boolean))]
   const allowed = new Set([
     '.github/workflows/hanamesh-signpath-windows-x64.yml',
+    '.gitleaksignore',
     'apps/desktop/src-tauri/resources/manifest.jsonc',
     'packages/builtin-plugin-bundle/package.json',
     'pnpm-lock.yaml',
